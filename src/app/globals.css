@@ -58,8 +58,87 @@ a { color: var(--gold-soft); }
 }
 
 .account-bar .subscribe,
-.account-bar .signout {
+.account-bar .signout,
+.account-bar .showcase-btn {
   width: min(360px, 100%);
+}
+
+.pro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.showcase-btn, .showcase-banner {
+  min-height: 48px;
+  border-radius: 14px;
+  padding: 10px 14px;
+  font-weight: 800;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+}
+
+.showcase-banner {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.showcase-grid {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.showcase-card {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #08101d;
+  text-align: left;
+}
+
+.showcase-card h3 {
+  margin: 8px 0 6px;
+  font-size: 1rem;
+}
+
+.showcase-card p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.showcase-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: rgba(204, 162, 70, 0.16);
+  color: var(--gold-soft);
+  font-weight: 800;
+}
+
+.showcase-link {
+  display: inline-block;
+  margin-top: 8px;
+  font-weight: 800;
+}
+
+.showcase .secondary {
+  margin-top: 8px;
+}
+
+.showcase-cta {
+  position: sticky;
+  bottom: 0;
+  padding-top: 8px;
+  background: var(--card);
 }
 
 .free-badge {
@@ -414,6 +493,9 @@ textarea { min-height: 88px; resize: vertical; }
   .dock { display: none; }
   .two { grid-template-columns: 1fr 1fr; }
   .metrics { grid-template-columns: repeat(3, 1fr); }
+  .showcase-grid { grid-template-columns: 1fr 1fr; }
+  .pro-actions .subscribe,
+  .pro-actions .showcase-btn { width: auto; min-width: 220px; }
   .calc-bar { bottom: 12px; width: min(760px, calc(100% - 36px)); }
   .gate-backdrop { align-items: center; }
 }

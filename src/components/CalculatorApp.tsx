@@ -115,6 +115,7 @@ export function CalculatorApp() {
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
   const [proOpen, setProOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [justSignedUp, setJustSignedUp] = useState(false);
   const [response, setResponse] = useState<CalcResponse | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
@@ -448,7 +449,10 @@ export function CalculatorApp() {
         </div>
         <div className="account-bar">
           <span className="free-badge">FREE VERSION</span>
-          <button className="subscribe" type="button" onClick={() => setProOpen(true)}>Subscribe to Pro ($29/mo)</button>
+          <div className="pro-actions">
+            <button className="subscribe" type="button" onClick={() => setProOpen(true)}>Subscribe to Pro ($29/mo)</button>
+            <button className="showcase-btn" type="button" onClick={() => setShowcaseOpen(true)}>See What You Get in Pro</button>
+          </div>
           {account ? <span className="usage">{usageLabel}</span> : null}
           {account ? <button className="signout" type="button" onClick={() => void signOut()}>Sign Out</button> : null}
         </div>
@@ -674,6 +678,9 @@ export function CalculatorApp() {
       {shownResult?.result ? (
         <div ref={resultRef}>
           <ResultCard response={shownResult} />
+          <button className="showcase-banner" type="button" onClick={() => setShowcaseOpen(true)}>
+            See What You Get in Pro
+          </button>
         </div>
       ) : null}
 
@@ -733,6 +740,63 @@ export function CalculatorApp() {
             </button>
           ))}
         </nav>
+      ) : null}
+
+      {showcaseOpen ? (
+        <div className="gate-backdrop">
+          <section className="gate showcase" aria-labelledby="pro-showcase-title">
+            <h2 id="pro-showcase-title">What You Get in Pro</h2>
+            <p className="lede">Built for contractors who need faster takeoffs and customer-ready quotes from the job site.</p>
+            <div className="showcase-grid">
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">PDF</span>
+                <h3>Full House & Commercial Plan Uploads</h3>
+                <p>Upload full blueprint PDFs or plan images for whole-house and commercial takeoffs. Automatic wall, ceiling, and roof area extraction into an editable material takeoff.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">−</span>
+                <h3>Pole Barn Window & Door Deductions</h3>
+                <p>Quickly subtract overhead doors, walk doors, and windows from wall measurements so your material counts stay spot-on.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">QT</span>
+                <h3>Job-Site Client-Ready Retail Quotes</h3>
+                <p>Enter your own private retail install pricing for board foot, sq ft, prep, coatings, and tax, then generate a clean customer-ready quote right from the job site.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">LG</span>
+                <h3>Your Company Logo + Logo Design Service</h3>
+                <p>Upload your own company logo onto every client quote.</p>
+                <a className="showcase-link" href="https://legacycontentcreators.com" target="_blank" rel="noopener noreferrer">
+                  Need a Logo? Let Legacy Content Creators Design One
+                </a>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">PH</span>
+                <h3>Job-Site Photos on Quotes</h3>
+                <p>Snap or upload photos from your phone and embed them directly onto your customer&apos;s branded quote.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">∞</span>
+                <h3>Unlimited Calculations & Faster Field Measuring</h3>
+                <p>Unlimited projects with no 5-calculation limit, plus voice-to-dimensions and scan import support. Live iPhone Pro LiDAR scanning is on the Pro mobile roadmap.</p>
+              </article>
+            </div>
+            <div className="showcase-cta">
+              <button
+                className="primary"
+                type="button"
+                onClick={() => {
+                  setShowcaseOpen(false);
+                  setProOpen(true);
+                }}
+              >
+                Subscribe to Pro / Request Pro Access
+              </button>
+              <button className="secondary" type="button" onClick={() => setShowcaseOpen(false)}>Close</button>
+            </div>
+          </section>
+        </div>
       ) : null}
 
       {proOpen ? (
