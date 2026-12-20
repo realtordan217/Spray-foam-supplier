@@ -10,9 +10,11 @@ import {
 } from "../src/lib/calc.ts";
 import { buildFormBody, googleFormLive } from "../src/lib/google-form.ts";
 import { hashPassword, verifyPassword } from "../src/lib/auth.ts";
+import { effectiveProStatus, extendPaidThrough, hasProAccess } from "../src/lib/pro.ts";
 import { clientIp } from "../src/lib/http.ts";
 import { normalizePhone } from "../src/lib/normalize.ts";
-import { parseContact } from "../src/lib/validate.ts";
+import { cleanText } from "../src/lib/normalize.ts";
+import { parseContact, parseJobSite } from "../src/lib/validate.ts";
 
 test("pole barn geometry matches the worksheet", () => {
   const result = calculatePoleBarn({
@@ -206,6 +208,21 @@ test("job site address can be a single required field", () => {
     jobSiteAddress: "100 Main St, Springfield, IL 62701",
   });
   assert.equal(parsed.contact?.jobAddress, "100 Main St, Springfield, IL 62701");
+});
+
+test("job site addresses drop control characters before saving", () => {
+  assert.equal(cleanText("100 Main St\u0000 Springfield", 200), "100 Main St Springfield");
+  const parsed = parseJobSite({ jobSiteAddress: "100 Main St\u0000, Springfield, IL 62701" });
+  assert.equal(parsed.jobAddress, "100 Main St, Springfield, IL 62701");
+});
+
+test("pro access stays active through the 3-day grace period", () => {
+  const account = { pro_plan: "monthly", pro_status: "active", pro_paid_through: "2026-01-10" };
+  assert.equal(hasProAccess(account, "2026-01-10"), true);
+  assert.equal(hasProAccess(account, "2026-01-13"), true);
+  assert.equal(effectiveProStatus(account, "2026-01-14"), "paused");
+  assert.equal(extendPaidThrough("2026-01-10", "monthly", "2026-01-01"), "2026-02-09");
+  assert.equal(extendPaidThrough(null, "annual", "2026-01-01"), "2027-01-01");
 });
 
 test("contractor passwords hash with a per-user salt", () => {

@@ -10,6 +10,8 @@ type Account = {
   companyName: string;
   email: string;
   phone: string;
+  proPlan?: string;
+  proStatus?: string;
 };
 
 type ContactMemory = {
@@ -19,6 +21,25 @@ type ContactMemory = {
   phone: string;
   jobSiteAddress: string;
   fulfillment: string;
+};
+
+const PRO_PLANS = {
+  monthly: {
+    id: "monthly" as const,
+    label: "Monthly ($29/mo)",
+    price: "$29 / month",
+    subscribe: "Subscribe Monthly — $29/mo",
+    pay: "Complete Payment ($29.00)",
+    href: "https://connect.intuit.com/portal/app/CommerceNetwork/view/scs-v1-d1e7e3f357f84305b1fc37bb5bc55ab54dd75257caba40d0af77156ca368115d44db230d9aef4f03ba3e0793821a00a1-0?locale=EN_US",
+  },
+  annual: {
+    id: "annual" as const,
+    label: "Annual ($299/yr — Save $49)",
+    price: "$299 / year",
+    subscribe: "Subscribe Annual — $299/yr",
+    pay: "Complete Payment ($299.00)",
+    href: "https://connect.intuit.com/portal/app/CommerceNetwork/view/scs-v1-47829945f58d48c58cd91d85cf7a179339ace61026c04c0f9150d586f6c73e40a301b88fb95f493ca6072256c8701503-0?locale=EN_US",
+  },
 };
 
 const SOCIAL_LINKS = [
@@ -116,7 +137,11 @@ export function CalculatorApp() {
   const [authError, setAuthError] = useState("");
   const [proOpen, setProOpen] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [proPlan, setProPlan] = useState<"monthly" | "annual">("annual");
+  const [paymentReady, setPaymentReady] = useState(false);
   const [justSignedUp, setJustSignedUp] = useState(false);
+  const [proPaused, setProPaused] = useState(false);
+  const [proActive, setProActive] = useState(false);
   const [response, setResponse] = useState<CalcResponse | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const contactRef = useRef<HTMLElement | null>(null);
@@ -180,6 +205,8 @@ export function CalculatorApp() {
         remaining?: number;
         paywalled?: boolean;
         label?: string;
+        proActive?: boolean;
+        proStatus?: string;
       };
       if (data.user) {
         setAccount(data.user);
@@ -192,11 +219,17 @@ export function CalculatorApp() {
         }));
         if (data.label) setUsageLabel(data.label);
         setPaywalled(Boolean(data.paywalled));
+        setProActive(Boolean(data.proActive));
+        setProPaused(data.proStatus === "paused");
       } else {
         setAccount(null);
+        setProPaused(false);
+        setProActive(false);
       }
     } catch {
       setAccount(null);
+      setProPaused(false);
+      setProActive(false);
     } finally {
       setAuthReady(true);
     }
@@ -304,11 +337,24 @@ export function CalculatorApp() {
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
+    localStorage.removeItem(CONTACT_KEY);
+    setContact(EMPTY_CONTACT);
     setAccount(null);
     setPaywalled(false);
     setProOpen(false);
+    setShowcaseOpen(false);
+    setPaymentReady(false);
+    setProPaused(false);
+    setProActive(false);
     setResponse(null);
     setUsageLabel("5 of 5 Free Uses Left");
+  }
+
+  function openSubscribe(plan: "monthly" | "annual") {
+    setProPlan(plan);
+    setPaymentReady(false);
+    setShowcaseOpen(false);
+    setProOpen(true);
   }
 
   function localResult(jobAddress: string, warning?: string): CalcResponse | null {
@@ -339,7 +385,7 @@ export function CalculatorApp() {
       setError("Create a free account or sign in before calculating.");
       return;
     }
-    if (paywalled) {
+    if (paywalled && !proActive) {
       setProOpen(true);
       return;
     }
@@ -412,7 +458,7 @@ export function CalculatorApp() {
       const res = await fetch("/api/pro-request", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ note: proNote, website }),
+        body: JSON.stringify({ note: proNote, website, plan: proPlan }),
       });
       const data = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
@@ -420,6 +466,7 @@ export function CalculatorApp() {
         return;
       }
       setProMessage(data.message || "Pro request saved.");
+      setPaymentReady(true);
     } catch {
       setProMessage("Network problem. Call (877) 362-6552.");
     } finally {
@@ -453,7 +500,7 @@ export function CalculatorApp() {
             <button className="subscribe" type="button" onClick={() => setProOpen(true)}>Subscribe to Pro ($29/mo)</button>
             <button className="showcase-btn" type="button" onClick={() => setShowcaseOpen(true)}>See What You Get in Pro</button>
           </div>
-          {account ? <span className="usage">{usageLabel}</span> : null}
+          {account ? <span className="usage">{proActive ? "Pro access active" : usageLabel}</span> : null}
           {account ? <button className="signout" type="button" onClick={() => void signOut()}>Sign Out</button> : null}
         </div>
         <div className="phones">
@@ -476,6 +523,16 @@ export function CalculatorApp() {
       </section>
 
       <FollowConnect />
+
+      {proPaused ? (
+        <section className="note pro-paused" role="status">
+          <p>Pro subscription paused — renew via QuickBooks to restore Pro access</p>
+          <div className="pro-actions">
+            <a className="subscribe pay-button" href={PRO_PLANS.monthly.href} target="_blank" rel="noopener noreferrer">Subscribe Monthly — $29/mo</a>
+            <a className="subscribe pay-button" href={PRO_PLANS.annual.href} target="_blank" rel="noopener noreferrer">Subscribe Annual — $299/yr</a>
+          </div>
+        </section>
+      ) : null}
 
       {!authReady ? <p className="note">Loading your contractor account…</p> : null}
 
@@ -782,15 +839,21 @@ export function CalculatorApp() {
                 <p>Unlimited projects with no 5-calculation limit, plus voice-to-dimensions and scan import support. Live iPhone Pro LiDAR scanning is on the Pro mobile roadmap.</p>
               </article>
             </div>
+            <div className="plan-grid">
+              <article className="plan-card">
+                <h3>Monthly Plan — $29 / month</h3>
+                <button className="subscribe" type="button" onClick={() => openSubscribe("monthly")}>Subscribe Monthly — $29/mo</button>
+                <a className="pay-link" href={PRO_PLANS.monthly.href} target="_blank" rel="noopener noreferrer">Pay Monthly now</a>
+              </article>
+              <article className="plan-card featured">
+                <span className="best-value">Best Value · Save $49</span>
+                <h3>Annual Plan — $299 / year</h3>
+                <button className="subscribe" type="button" onClick={() => openSubscribe("annual")}>Subscribe Annual — $299/yr</button>
+                <a className="pay-link" href={PRO_PLANS.annual.href} target="_blank" rel="noopener noreferrer">Pay Annual now</a>
+              </article>
+            </div>
             <div className="showcase-cta">
-              <button
-                className="primary"
-                type="button"
-                onClick={() => {
-                  setShowcaseOpen(false);
-                  setProOpen(true);
-                }}
-              >
+              <button className="primary" type="button" onClick={() => openSubscribe(proPlan)}>
                 Subscribe to Pro / Request Pro Access
               </button>
               <button className="secondary" type="button" onClick={() => setShowcaseOpen(false)}>Close</button>
@@ -803,18 +866,34 @@ export function CalculatorApp() {
         <div className="gate-backdrop">
           <section className="gate">
             <h2>Subscribe to Pro</h2>
-            <p className="price">$29/month</p>
             <p className="lede">Unlimited job-site calculations. Your account details are filled in below.</p>
-            <form className="grid" onSubmit={requestPro}>
+            <div className="choices">
+              <button type="button" className={proPlan === "monthly" ? "choice active" : "choice"} onClick={() => setProPlan("monthly")}>Monthly ($29/mo)</button>
+              <button type="button" className={proPlan === "annual" ? "choice active" : "choice"} onClick={() => setProPlan("annual")}>Annual ($299/yr — Save $49)</button>
+            </div>
+            <form className="grid" onSubmit={requestPro} style={{ marginTop: 12 }}>
               <label className="field"><span>Full Name</span><input value={account?.fullName || contact.fullName} readOnly /></label>
               <label className="field"><span>Company Name</span><input value={account?.companyName || contact.companyName} readOnly /></label>
               <label className="field"><span>Phone Number</span><input value={account?.phone || contact.phone} readOnly /></label>
               <label className="field"><span>Email Address</span><input value={account?.email || contact.email} readOnly /></label>
               <label className="field"><span>Note (optional)</span><textarea value={proNote} onChange={(e) => setProNote(e.target.value)} /></label>
-              <button className="primary" disabled={busy || !account} type="submit">{account ? "Request Pro Access" : "Sign in to subscribe"}</button>
+              <button className="primary" disabled={busy || !account} type="submit">{account ? "Proceed to Secure Payment" : "Sign in to subscribe"}</button>
               <button className="secondary" type="button" onClick={() => setProOpen(false)}>Close</button>
             </form>
             {proMessage ? <p className="note" style={{ marginTop: 12 }}>{proMessage}</p> : null}
+            {paymentReady ? (
+              <div className="pay-box">
+                <a className="subscribe pay-button" href={PRO_PLANS[proPlan].href} target="_blank" rel="noopener noreferrer">
+                  {PRO_PLANS[proPlan].pay}
+                </a>
+                <p className="fine">Secure checkout powered by QuickBooks Payments (Credit Card or ACH). Once paid, your Pro account is activated.</p>
+              </div>
+            ) : (
+              <p className="fine" style={{ marginTop: 12 }}>
+                Or pay now:{" "}
+                <a href={PRO_PLANS[proPlan].href} target="_blank" rel="noopener noreferrer">{PRO_PLANS[proPlan].pay}</a>
+              </p>
+            )}
             <FollowConnect />
           </section>
         </div>

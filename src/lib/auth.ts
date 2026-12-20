@@ -12,6 +12,10 @@ export type Contractor = {
   phone: string;
   email_norm: string;
   phone_norm: string;
+  session_version: number;
+  pro_plan: string;
+  pro_status: string;
+  pro_paid_through: string | null;
 };
 
 export function hashPassword(password: string, salt = randomBytes(16).toString("hex")): { salt: string; hash: string } {
@@ -39,12 +43,16 @@ function sign(payload: string, secret: string): string {
   return createHmac("sha256", secret).update(payload).digest("hex");
 }
 
-export async function createSessionCookie(userId: string): Promise<string> {
+export async function createSessionCookie(userId: string, sessionVersion: number): Promise<string> {
   const exp = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
-  const payload = `${userId}.${exp}`;
+  const payload = `${userId}.${sessionVersion}.${exp}`;
   const token = `${payload}.${sign(payload, await sessionSecret())}`;
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 24 * 60 * 60}${secure}`;
+}
+
+export async function revokeSessions(userId: string): Promise<void> {
+  await sql("update contractors set session_version = session_version + 1 where id = $1", [userId]);
 }
 
 export function clearSessionCookie(): string {
@@ -64,20 +72,23 @@ function readCookie(request: Request, name: string): string {
 export async function readSessionUser(request: Request): Promise<Contractor | null> {
   const token = readCookie(request, SESSION_COOKIE);
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const [userId, expRaw, signature] = parts;
+  if (parts.length !== 4) return null;
+  const [userId, versionRaw, expRaw, signature] = parts;
   const exp = Number(expRaw);
-  if (!userId || !Number.isFinite(exp) || exp < Date.now()) return null;
-  const payload = `${userId}.${expRaw}`;
+  const version = Number(versionRaw);
+  if (!userId || !Number.isInteger(version) || !Number.isFinite(exp) || exp < Date.now()) return null;
+  const payload = `${userId}.${versionRaw}.${expRaw}`;
   const expected = sign(payload, await sessionSecret());
   const actualBuf = Buffer.from(signature, "hex");
   const expectedBuf = Buffer.from(expected, "hex");
   if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) return null;
   const rows = await sql<Contractor>(
-    "select id, full_name, company_name, email, phone, email_norm, phone_norm from contractors where id = $1",
+    "select id, full_name, company_name, email, phone, email_norm, phone_norm, session_version, pro_plan, pro_status, pro_paid_through from contractors where id = $1",
     [userId],
   );
-  return rows[0] ?? null;
+  const user = rows[0];
+  if (!user || user.session_version !== version) return null;
+  return user;
 }
 
 export function publicContractor(user: Contractor) {
@@ -87,5 +98,8 @@ export function publicContractor(user: Contractor) {
     companyName: user.company_name || "",
     email: user.email,
     phone: user.phone,
+    proPlan: user.pro_plan || "free",
+    proStatus: user.pro_status || "free",
+    proPaidThrough: user.pro_paid_through,
   };
 }

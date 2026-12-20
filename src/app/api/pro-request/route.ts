@@ -15,6 +15,7 @@ export async function POST(request: Request) {
   if (cleanText(body.website, 80)) return json({ ok: true });
 
   const note = cleanText(body.note, 400);
+  const plan = body.plan === "monthly" ? "monthly" : "annual";
   const ip = clientIp(request);
   const recentIp = await sql<{ n: number }>(
     "select count(*)::int as n from rate_events where bucket = $1 and created_at > now() - interval '1 hour'",
@@ -30,12 +31,16 @@ export async function POST(request: Request) {
     [user.id],
   );
   if ((recent[0]?.n ?? 0) >= 3) {
-    return json({ ok: true, message: "Your Pro request is already with The Spray Foam Supplier." });
+    return json({
+      ok: true,
+      plan,
+      message: "Your Pro request is already with The Spray Foam Supplier.",
+    });
   }
 
   await sql(
-    `insert into pro_requests (id, full_name, company_name, email, phone, email_norm, phone_norm, note, user_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    `insert into pro_requests (id, full_name, company_name, email, phone, email_norm, phone_norm, note, user_id, plan)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       randomUUID(),
       user.full_name,
@@ -44,13 +49,15 @@ export async function POST(request: Request) {
       user.phone,
       user.email_norm,
       user.phone_norm,
-      note || `Pro request from ${ip}`,
+      note || `Pro ${plan} request from ${ip}`,
       user.id,
+      plan,
     ],
   );
 
   return json({
     ok: true,
+    plan,
     message: "Pro request saved. The Spray Foam Supplier will follow up. Call (877) 362-6552 for priority help.",
   });
 }

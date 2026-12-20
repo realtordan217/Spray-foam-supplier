@@ -5,6 +5,7 @@ import { CALCULATOR_NAMES, FREE_LIMIT, type CalcResult } from "@/lib/calc";
 import { sql, withTransaction } from "@/lib/db";
 import { buildFormBody, submitGoogleForm, type FormLead } from "@/lib/google-form";
 import { clientIp, json, readJson, sameOriginOk } from "@/lib/http";
+import { hasProAccess } from "@/lib/pro";
 import { usageLabel } from "@/lib/usage";
 import { parseJobSite, runCalculator } from "@/lib/validate";
 import type { ContactInput } from "@/lib/validate";
@@ -166,7 +167,7 @@ export async function POST(request: Request) {
         [user.id],
       );
       const used = counted[0]?.n ?? 0;
-      if (used >= FREE_LIMIT) {
+      if (!hasProAccess(user) && used >= FREE_LIMIT) {
         paywalled = true;
         return;
       }

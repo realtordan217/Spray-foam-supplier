@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   await sql("insert into rate_events (id, bucket) values ($1, $2)", [randomUUID(), `login:${ip}`]);
 
   const rows = await sql<LoginRow>(
-    "select id, full_name, company_name, email, phone, email_norm, phone_norm, password_salt, password_hash from contractors where email_norm = $1",
+    "select id, full_name, company_name, email, phone, email_norm, phone_norm, session_version, pro_plan, pro_status, pro_paid_through, password_salt, password_hash from contractors where email_norm = $1",
     [normalizeEmail(email)],
   );
   const user = rows[0];
@@ -39,6 +39,6 @@ export async function POST(request: Request) {
   return json(
     { ok: true, user: publicContractor(user) },
     200,
-    { "set-cookie": await createSessionCookie(user.id) },
+    { "set-cookie": await createSessionCookie(user.id, user.session_version) },
   );
 }

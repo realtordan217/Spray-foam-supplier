@@ -51,10 +51,14 @@ export async function POST(request: Request) {
     phone,
     email_norm: emailNorm,
     phone_norm: phoneNorm,
+    session_version: 1,
+    pro_plan: "free",
+    pro_status: "free",
+    pro_paid_through: null,
   };
   return json(
     { ok: true, user: publicContractor(user) },
     200,
-    { "set-cookie": await createSessionCookie(id) },
+    { "set-cookie": await createSessionCookie(id, 1) },
   );
 }

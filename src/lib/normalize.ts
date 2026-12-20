@@ -15,7 +15,7 @@ export function formatPhone(digits: string): string {
 
 export function cleanText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
-  return value.replace(/\s+/g, " ").trim().slice(0, max);
+  return value.replace(/[\u0000-\u001F\u007F]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 export function isEmail(value: string): boolean {
