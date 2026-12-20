@@ -146,7 +146,6 @@ export function CalculatorApp() {
   const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [proPlan, setProPlan] = useState<"monthly" | "annual">("annual");
   const [paymentReady, setPaymentReady] = useState(false);
-  const [justSignedUp, setJustSignedUp] = useState(false);
   const [proPaused, setProPaused] = useState(false);
   const [proActive, setProActive] = useState(false);
   const [previewPro, setPreviewPro] = useState(false);
@@ -378,7 +377,6 @@ export function CalculatorApp() {
         return;
       }
       setPassword("");
-      setJustSignedUp(authMode === "signup");
       await refreshSession();
     } catch {
       setAuthError("Network problem. Call (877) 362-6552.");
@@ -620,8 +618,6 @@ export function CalculatorApp() {
         </p>
         {account ? <div className="usage">{usageLabel}</div> : null}
       </section>
-
-      <FollowConnect />
 
       {proPaused ? (
         <section className="note pro-paused" role="status">
@@ -927,8 +923,6 @@ export function CalculatorApp() {
       ) : null}
         </>
       ) : null}
-
-      {justSignedUp && account ? <FollowConnect /> : null}
 
       <footer className="footer">
         <FollowConnect />
