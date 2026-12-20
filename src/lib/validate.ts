@@ -53,17 +53,23 @@ export function parseContact(body: Record<string, unknown>): { contact?: Contact
   const city = cleanText(body.city, 60);
   const state = cleanText(body.state, 2).toUpperCase();
   const zip = cleanText(body.zip, 10);
+  const jobSiteAddress = cleanText(body.jobSiteAddress ?? body.jobAddress, 200);
   const fulfillmentRaw = cleanText(body.fulfillment, 80);
   if (fullName.length < 2) return { error: "Enter your full name." };
   if (!isEmail(email)) return { error: "Enter a valid email address." };
   const phoneNorm = normalizePhone(phone);
   if (!phoneNorm) return { error: "Enter a 10-digit phone number." };
-  if (street.length < 3) return { error: "Enter the job site street address." };
-  if (city.length < 2) return { error: "Enter the job site city." };
-  if (!US_STATES.includes(state as (typeof US_STATES)[number])) return { error: "Choose the job site state." };
-  if (!/^\d{5}(-\d{4})?$/.test(zip)) return { error: "Enter a valid job site ZIP code." };
+  const structuredAddress =
+    street.length >= 3 &&
+    city.length >= 2 &&
+    US_STATES.includes(state as (typeof US_STATES)[number]) &&
+    /^\d{5}(-\d{4})?$/.test(zip);
+  if (!structuredAddress && jobSiteAddress.length < 8) {
+    return { error: "Enter the job site address." };
+  }
   const fulfillment =
     fulfillmentRaw === FULFILLMENT.pickup ? FULFILLMENT.pickup : FULFILLMENT.delivery;
+  const jobAddress = structuredAddress ? `${street}, ${city}, ${state} ${zip}` : jobSiteAddress;
   return {
     contact: {
       fullName,
@@ -72,11 +78,11 @@ export function parseContact(body: Record<string, unknown>): { contact?: Contact
       phone,
       emailNorm: normalizeEmail(email),
       phoneNorm,
-      street,
-      city,
-      state,
-      zip,
-      jobAddress: `${street}, ${city}, ${state} ${zip}`,
+      street: structuredAddress ? street : jobAddress,
+      city: structuredAddress ? city : "",
+      state: structuredAddress ? state : "",
+      zip: structuredAddress ? zip : "",
+      jobAddress,
       fulfillment,
     },
   };

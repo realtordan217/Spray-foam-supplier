@@ -1,6 +1,16 @@
 export function clientIp(request: Request): string {
+  const realIp = request.headers.get("x-real-ip")?.trim() ?? "";
+  if (realIp) return realIp.slice(0, 80);
   const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim().slice(0, 80) || "unknown";
+  if (forwarded) {
+    const hops = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    // The last hop is the address added by the trusted proxy. The first hop can be set by the visitor.
+    const trusted = hops[hops.length - 1] ?? "";
+    if (trusted) return trusted.slice(0, 80);
+  }
   return "unknown";
 }
 

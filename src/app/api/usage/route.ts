@@ -15,14 +15,25 @@ export async function POST(request: Request) {
   if (!isEmail(email.trim()) || !phoneNorm) {
     return json({ error: "Enter email and phone to check free calculations." }, 400);
   }
-  const used = await usageCount(normalizeEmail(email), phoneNorm);
-  const paywalled = used >= FREE_LIMIT;
-  const nextUse = Math.min(used + 1, FREE_LIMIT);
-  return json({
-    used,
-    remaining: Math.max(0, FREE_LIMIT - used),
-    nextUse,
-    paywalled,
-    label: paywalled ? "Free calculations used" : usageLabel(nextUse),
-  });
+  try {
+    const used = await usageCount(normalizeEmail(email), phoneNorm);
+    const paywalled = used >= FREE_LIMIT;
+    const nextUse = Math.min(used + 1, FREE_LIMIT);
+    return json({
+      used,
+      remaining: Math.max(0, FREE_LIMIT - used),
+      nextUse,
+      paywalled,
+      label: paywalled ? "Free calculations used" : usageLabel(nextUse),
+    });
+  } catch (error) {
+    console.error("usage check failed", error instanceof Error ? error.message : "unknown");
+    return json({
+      used: 0,
+      remaining: FREE_LIMIT,
+      nextUse: 1,
+      paywalled: false,
+      label: usageLabel(1),
+    });
+  }
 }

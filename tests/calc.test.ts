@@ -8,7 +8,9 @@ import {
   packageGallons,
 } from "../src/lib/calc.ts";
 import { buildFormBody, googleFormLive } from "../src/lib/google-form.ts";
+import { clientIp } from "../src/lib/http.ts";
 import { normalizePhone } from "../src/lib/normalize.ts";
+import { parseContact } from "../src/lib/validate.ts";
 
 test("pole barn geometry matches the worksheet", () => {
   const result = calculatePoleBarn({
@@ -111,6 +113,23 @@ test("phone numbers normalize to 10 digits", () => {
   assert.equal(normalizePhone("(217) 555-0100"), "2175550100");
   assert.equal(normalizePhone("1-217-555-0100"), "2175550100");
   assert.equal(normalizePhone("555-0100"), null);
+});
+
+test("job site address can be a single required field", () => {
+  const parsed = parseContact({
+    fullName: "Test Contractor",
+    email: "crew@example.com",
+    phone: "2175550100",
+    jobSiteAddress: "136 Judd, Glenarm, IL 62536",
+  });
+  assert.equal(parsed.contact?.jobAddress, "136 Judd, Glenarm, IL 62536");
+});
+
+test("rate limit uses the proxy hop instead of a visitor-supplied forwarded IP", () => {
+  const request = new Request("http://localhost/api/calculate", {
+    headers: { "x-forwarded-for": "1.1.1.1, 203.0.113.9" },
+  });
+  assert.equal(clientIp(request), "203.0.113.9");
 });
 
 test("google form payload uses the verified entry ids and stays mocked in tests", () => {

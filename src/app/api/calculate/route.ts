@@ -71,23 +71,6 @@ export async function POST(request: Request) {
   const requestId = typeof body.requestId === "string" ? body.requestId : "";
   if (!/^[0-9a-f-]{36}$/i.test(requestId)) return json({ error: "Missing calculation id." }, 400);
 
-  const existing = await sql<StoredRow>(
-    "select request_id, use_number, results, calculator, job_address from calculations where request_id = $1",
-    [requestId],
-  );
-  if (existing[0]) {
-    return json({
-      ok: true,
-      replay: true,
-      useNumber: existing[0].use_number,
-      label: usageLabel(existing[0].use_number),
-      result: existing[0].results,
-      jobAddress: existing[0].job_address,
-      confirmation:
-        "Your material list has been sent to The Spray Foam Supplier — expect a full material quote with shipping and tax within 1 hour!",
-    });
-  }
-
   const contactParsed = parseContact(body);
   if (!contactParsed.contact) return json({ error: contactParsed.error }, 400);
   const contact = contactParsed.contact;
@@ -95,15 +78,20 @@ export async function POST(request: Request) {
   const calculated = runCalculator(body.calculator, body.inputs);
   if ("error" in calculated) return json({ error: calculated.error }, 400);
 
-  const ip = clientIp(request);
-  const recent = await sql<{ n: number }>(
-    "select count(*)::int as n from rate_events where bucket = $1 and created_at > now() - interval '1 hour'",
-    [`calc:${ip}`],
-  );
-  if ((recent[0]?.n ?? 0) >= 20) {
-    return json({ error: "Too many calculations from this connection. Call (877) 362-6552." }, 429);
-  }
-  await sql("insert into rate_events (id, bucket) values ($1, $2)", [randomUUID(), `calc:${ip}`]);
+  const confirmation =
+    "Your material list has been sent to The Spray Foam Supplier — expect a full material quote with shipping and tax within 1 hour!";
+  const fallback = {
+    ok: true,
+    saved: false,
+    useNumber: 1,
+    remaining: FREE_LIMIT - 1,
+    label: usageLabel(1),
+    result: calculated.result,
+    jobAddress: contact.jobAddress,
+    warning:
+      "Materials are shown below. The quote could not be saved just now — call (877) 362-6552 if you need Dan to follow up.",
+    confirmation: "Materials Needed for the Job",
+  };
 
   const id = randomUUID();
   let useNumber = 0;
@@ -111,6 +99,32 @@ export async function POST(request: Request) {
   let replayed: StoredRow | null = null;
 
   try {
+    const existing = await sql<StoredRow>(
+      "select request_id, use_number, results, calculator, job_address from calculations where request_id = $1",
+      [requestId],
+    );
+    if (existing[0]) {
+      return json({
+        ok: true,
+        replay: true,
+        useNumber: existing[0].use_number,
+        label: usageLabel(existing[0].use_number),
+        result: existing[0].results,
+        jobAddress: existing[0].job_address,
+        confirmation,
+      });
+    }
+
+    const ip = clientIp(request);
+    const recent = await sql<{ n: number }>(
+      "select count(*)::int as n from rate_events where bucket = $1 and created_at > now() - interval '1 hour'",
+      [`calc:${ip}`],
+    );
+    if ((recent[0]?.n ?? 0) >= 20) {
+      return json({ error: "Too many calculations from this connection. Call (877) 362-6552." }, 429);
+    }
+    await sql("insert into rate_events (id, bucket) values ($1, $2)", [randomUUID(), `calc:${ip}`]);
+
     await withTransaction(async (query) => {
       const keys = [lockKey(`e:${contact.emailNorm}`), lockKey(`p:${contact.phoneNorm}`)].sort((a, b) => a - b);
       await query("select pg_advisory_xact_lock($1)", [keys[0]]);
@@ -164,7 +178,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("calculate failed", error instanceof Error ? error.message : "unknown");
-    return json({ error: "Could not save this calculation. Try again or call (877) 362-6552." }, 500);
+    return json(fallback);
   }
 
   const replayRow = replayed as StoredRow | null;

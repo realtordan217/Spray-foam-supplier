@@ -1,14 +1,16 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FULFILLMENT, WARRANTY_SPECS, type CalculatorId } from "@/lib/calc";
-import { US_STATES } from "@/lib/normalize";
+import { isEmail, normalizePhone } from "@/lib/normalize";
+import { runCalculator } from "@/lib/validate";
 
 type ContactMemory = {
   fullName: string;
   companyName: string;
   email: string;
   phone: string;
+  jobSiteAddress: string;
   fulfillment: string;
 };
 
@@ -16,6 +18,7 @@ type CalcResponse = {
   ok?: boolean;
   paywalled?: boolean;
   error?: string;
+  warning?: string;
   label?: string;
   useNumber?: number;
   confirmation?: string;
@@ -32,23 +35,31 @@ const TABS: { id: CalculatorId; label: string; short: string }[] = [
   { id: "wallsAttic", label: "Walls & Attic", short: "Walls" },
 ];
 
+const EMPTY_CONTACT: ContactMemory = {
+  fullName: "",
+  companyName: "",
+  email: "",
+  phone: "",
+  jobSiteAddress: "",
+  fulfillment: FULFILLMENT.delivery,
+};
+
 function loadContact(): ContactMemory {
-  if (typeof window === "undefined") {
-    return { fullName: "", companyName: "", email: "", phone: "", fulfillment: FULFILLMENT.delivery };
-  }
+  if (typeof window === "undefined") return EMPTY_CONTACT;
   try {
     const raw = localStorage.getItem(CONTACT_KEY);
-    if (!raw) return { fullName: "", companyName: "", email: "", phone: "", fulfillment: FULFILLMENT.delivery };
+    if (!raw) return EMPTY_CONTACT;
     const parsed = JSON.parse(raw) as ContactMemory;
     return {
       fullName: parsed.fullName || "",
       companyName: parsed.companyName || "",
       email: parsed.email || "",
       phone: parsed.phone || "",
+      jobSiteAddress: parsed.jobSiteAddress || "",
       fulfillment: parsed.fulfillment === FULFILLMENT.pickup ? FULFILLMENT.pickup : FULFILLMENT.delivery,
     };
   } catch {
-    return { fullName: "", companyName: "", email: "", phone: "", fulfillment: FULFILLMENT.delivery };
+    return EMPTY_CONTACT;
   }
 }
 
@@ -56,14 +67,27 @@ function num(value: string): number {
   return Number(value);
 }
 
+function contactError(contact: ContactMemory): string | null {
+  const missing: string[] = [];
+  if (contact.fullName.trim().length < 2) missing.push("full name");
+  if (!normalizePhone(contact.phone)) missing.push("10-digit phone number");
+  if (!isEmail(contact.email.trim())) missing.push("email address");
+  if (contact.jobSiteAddress.trim().length < 8) missing.push("job site address");
+  if (missing.length === 0) return null;
+  if (missing.length === 1) return `Enter your ${missing[0]}.`;
+  return `Enter your ${missing.slice(0, -1).join(", ")}, and ${missing[missing.length - 1]}.`;
+}
+
 export function CalculatorApp() {
   const [tab, setTab] = useState<CalculatorId>("poleBarn");
   const [error, setError] = useState("");
-  const [gateOpen, setGateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [usageLabel, setUsageLabel] = useState("Free Calculation 1 of 5");
   const [paywalled, setPaywalled] = useState(false);
   const [response, setResponse] = useState<CalcResponse | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const contactRef = useRef<HTMLElement | null>(null);
+  const measureRef = useRef<HTMLElement | null>(null);
 
   const [lengthFt, setLengthFt] = useState("");
   const [widthFt, setWidthFt] = useState("");
@@ -100,17 +124,7 @@ export function CalculatorApp() {
   const [atticThickness, setAtticThickness] = useState("3.5");
   const [atticWaste, setAtticWaste] = useState("10");
 
-  const [contact, setContact] = useState<ContactMemory>({
-    fullName: "",
-    companyName: "",
-    email: "",
-    phone: "",
-    fulfillment: FULFILLMENT.delivery,
-  });
-  const [street, setStreet] = useState("");
-  const [city, setCity] = useState("");
-  const [state, setState] = useState("IL");
-  const [zip, setZip] = useState("");
+  const [contact, setContact] = useState<ContactMemory>(EMPTY_CONTACT);
   const [website, setWebsite] = useState("");
   const [proNote, setProNote] = useState("");
   const [proMessage, setProMessage] = useState("");
@@ -177,24 +191,19 @@ export function CalculatorApp() {
     warrantyPrimer, warrantyPrimerKind, warrantyWaste, wallSqFt, atticSqFt, atticFoam, atticThickness, atticWaste,
   ]);
 
-  function openGate() {
-    setError("");
+  const preview = useMemo(() => {
+    const calculated = runCalculator(tab, inputs);
+    return "error" in calculated ? null : calculated.result;
+  }, [tab, inputs]);
+  function scrollTo(node: HTMLElement | null) {
+    node?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function switchTab(next: CalculatorId) {
+    setTab(next);
     setResponse(null);
-    const missing = Object.values(inputs).some((value) => typeof value === "number" && !Number.isFinite(value));
-    if (missing) {
-      setError("Enter the measurements before calculating.");
-      return;
-    }
-    const remembered = loadContact();
-    setContact(remembered);
-    setStreet("");
-    setCity("");
-    setState("IL");
-    setZip("");
-    setGateOpen(true);
-    if (remembered.email && remembered.phone) {
-      void refreshUsage(remembered.email, remembered.phone);
-    }
+    setError("");
+    setPaywalled(false);
   }
 
   async function refreshUsage(email: string, phone: string) {
@@ -204,21 +213,50 @@ export function CalculatorApp() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, phone }),
       });
-      const data = (await res.json()) as { label?: string; paywalled?: boolean };
-      if (data.label) setUsageLabel(data.label);
-      if (data.paywalled) {
-        setPaywalled(true);
-        setGateOpen(false);
+      const data = (await res.json()) as { label?: string; paywalled?: boolean; error?: string };
+      if (!res.ok) {
+        setError(data.error || "Could not check remaining free calculations.");
+        return;
       }
+      if (data.label) setUsageLabel(data.label);
+      if (data.paywalled) setPaywalled(true);
     } catch {
-      // Usage check is informational; the calculate call still enforces the limit.
+      setError("Could not check remaining free calculations. You can still calculate materials.");
     }
   }
 
-  async function submitCalculation(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  function localResult(jobAddress: string, warning?: string): CalcResponse | null {
+    const calculated = runCalculator(tab, inputs);
+    if ("error" in calculated) return null;
+    return {
+      ok: true,
+      result: calculated.result as unknown as Record<string, unknown>,
+      jobAddress,
+      warning,
+      confirmation: "Materials Needed for the Job",
+      label: usageLabel,
+    };
+  }
+
+  async function submitCalculation(event?: FormEvent) {
+    event?.preventDefault();
     setError("");
+
+    const calculated = runCalculator(tab, inputs);
+    if ("error" in calculated) {
+      setError(calculated.error);
+      scrollTo(measureRef.current);
+      return;
+    }
+
+    const missingContact = contactError(contact);
+    if (missingContact) {
+      setError(`${missingContact} Then tap Calculate Materials to send the takeoff.`);
+      contactRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    setBusy(true);
     try {
       const res = await fetch("/api/calculate", {
         method: "POST",
@@ -228,42 +266,40 @@ export function CalculatorApp() {
           calculator: tab,
           inputs,
           ...contact,
-          street,
-          city,
-          state,
-          zip,
+          jobSiteAddress: contact.jobSiteAddress,
           website,
         }),
       });
       const data = (await res.json()) as CalcResponse;
       if (res.status === 402 || data.paywalled) {
         setPaywalled(true);
-        setGateOpen(false);
         setUsageLabel("Free calculations used");
+        setResponse(localResult(contact.jobSiteAddress, "Free calculations are used. Materials are still shown below."));
+        window.setTimeout(() => scrollTo(resultRef.current), 50);
         return;
       }
       if (!res.ok || !data.result) {
+        const fallback = localResult(
+          contact.jobSiteAddress,
+          data.error || "Could not save this takeoff. Materials are still shown below.",
+        );
+        setResponse(fallback);
         setError(data.error || "Could not calculate. Check the job details and try again.");
+        window.setTimeout(() => scrollTo(resultRef.current), 50);
         return;
       }
-      localStorage.setItem(
-        CONTACT_KEY,
-        JSON.stringify({
-          fullName: contact.fullName,
-          companyName: contact.companyName,
-          email: contact.email,
-          phone: contact.phone,
-          fulfillment: contact.fulfillment,
-        }),
-      );
+      localStorage.setItem(CONTACT_KEY, JSON.stringify(contact));
       setUsageLabel(data.label || usageLabel);
       setResponse(data);
-      setGateOpen(false);
-      window.setTimeout(() => {
-        document.getElementById("calc-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 50);
+      window.setTimeout(() => scrollTo(resultRef.current), 50);
     } catch {
-      setError("Network problem. Try again or call (877) 362-6552.");
+      const fallback = localResult(
+        contact.jobSiteAddress,
+        "Network problem. Materials are still shown below. Call (877) 362-6552 if you need a quote.",
+      );
+      setResponse(fallback);
+      setError("Network problem. Materials are still shown below. Call (877) 362-6552.");
+      window.setTimeout(() => scrollTo(resultRef.current), 50);
     } finally {
       setBusy(false);
     }
@@ -294,6 +330,15 @@ export function CalculatorApp() {
   }
 
   const warrantySpec = WARRANTY_SPECS[warranty];
+  const shownResult = response?.result
+    ? response
+    : preview
+      ? ({
+          result: preview as unknown as Record<string, unknown>,
+          confirmation: "Materials Needed for the Job",
+          label: "Updates as you enter measurements. Tap Calculate Materials to send this takeoff for a quote.",
+        } satisfies CalcResponse)
+      : null;
 
   return (
     <div className="app">
@@ -319,8 +364,8 @@ export function CalculatorApp() {
       <section className="hero">
         <h1>Job-site material calculator</h1>
         <p>
-          Get square feet, board feet, sets, drums, and pails. No material prices are shown here.
-          Each free calculation sends the takeoff to Dan for a quote with shipping and tax.
+          Enter the job measurements to see the materials needed. No material prices are shown here.
+          Add your name, phone, email, and job site address, then tap Calculate Materials to send the takeoff to Dan.
         </p>
         <div className="usage">{usageLabel}</div>
       </section>
@@ -330,11 +375,7 @@ export function CalculatorApp() {
           <button
             key={item.id}
             className={tab === item.id ? "tab active" : "tab"}
-            onClick={() => {
-              setTab(item.id);
-              setResponse(null);
-              setError("");
-            }}
+            onClick={() => switchTab(item.id)}
             type="button"
           >
             {item.label}
@@ -382,7 +423,7 @@ export function CalculatorApp() {
           </p>
         </section>
       ) : (
-        <section className="card">
+        <section className="card" ref={measureRef} id="measurements">
           {tab === "poleBarn" ? (
             <>
               <h2>Pole Barn Foam Calculator</h2>
@@ -541,13 +582,51 @@ export function CalculatorApp() {
               </div>
             </>
           ) : null}
-
-          {error && !gateOpen ? <p className="error" style={{ marginTop: 12 }}>{error}</p> : null}
-          <button className="primary" style={{ marginTop: 14 }} type="button" onClick={openGate}>Calculate Materials</button>
         </section>
       )}
 
-      {response?.result ? <ResultCard response={response} /> : null}
+      {shownResult?.result ? (
+        <div ref={resultRef}>
+          <ResultCard response={shownResult} />
+        </div>
+      ) : null}
+
+      {!paywalled ? (
+        <section className="card contact-card" ref={contactRef} id="contact-fields">
+          <h2>Your contact details</h2>
+          <p className="lede">Name, phone, email, and job site address are required to send this takeoff for a quote.</p>
+          <form className="grid" onSubmit={submitCalculation}>
+            <label className="field"><span>Full Name</span><input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} autoComplete="name" /></label>
+            <label className="field"><span>Phone Number</span><input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} autoComplete="tel" inputMode="tel" /></label>
+            <label className="field"><span>Email Address</span><input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} autoComplete="email" /></label>
+            <label className="field"><span>Job Site Address</span><input value={contact.jobSiteAddress} onChange={(e) => setContact({ ...contact, jobSiteAddress: e.target.value })} autoComplete="street-address" /></label>
+            <label className="field"><span>Company Name (optional)</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
+            <div className="choices stack">
+              <button type="button" className={contact.fulfillment === FULFILLMENT.delivery ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.delivery })}>Delivery (LTL Freight or Full Truckload)</button>
+              <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>Warehouse Pickup — 136 Judd, Glenarm, IL</button>
+            </div>
+            <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
+            <p className="fine">Submitting sends your contact details and this material takeoff to The Spray Foam Supplier so Dan can prepare a quote with shipping and tax.</p>
+            <button className="primary" disabled={busy} type="submit">{busy ? "Calculating…" : "Calculate Materials"}</button>
+          </form>
+        </section>
+      ) : null}
+
+      {!paywalled ? (
+        <div className="calc-bar">
+          {error ? <p className="error" role="alert">{error}</p> : null}
+          {preview ? (
+            <button className="materials-jump" type="button" onClick={() => scrollTo(resultRef.current)}>
+              Materials needed: {preview.primaryQuantity.replace(/\b1 sets\b/, "1 set")} · {preview.boardFeet} board feet
+            </button>
+          ) : (
+            <p className="fine">Enter measurements to see materials needed.</p>
+          )}
+          <button className="primary" disabled={busy} type="button" onClick={() => void submitCalculation()}>
+            {busy ? "Calculating…" : "Calculate Materials"}
+          </button>
+        </div>
+      ) : null}
 
       <footer className="footer">
         <p>The Spray Foam Supplier · TheSprayFoamSupplier.com · Call (877) 362-6552 · Direct to Dan: 217-553-8661</p>
@@ -560,53 +639,12 @@ export function CalculatorApp() {
             key={item.id}
             className={tab === item.id ? "active" : ""}
             type="button"
-            onClick={() => {
-              setTab(item.id);
-              setResponse(null);
-              setError("");
-              setPaywalled(false);
-            }}
+            onClick={() => switchTab(item.id)}
           >
             {item.short}
           </button>
         ))}
       </nav>
-
-      {gateOpen ? (
-        <div className="gate-backdrop">
-          <form className="gate" onSubmit={submitCalculation}>
-            <h2>Send this takeoff for a quote</h2>
-            <p className="lede">Enter the job details to reveal the material list. {usageLabel}.</p>
-            <div className="grid">
-              <label className="field"><span>Full Name</span><input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} required autoComplete="name" /></label>
-              <label className="field"><span>Phone Number</span><input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} required autoComplete="tel" inputMode="tel" /></label>
-              <label className="field"><span>Email Address</span><input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} required autoComplete="email" /></label>
-              <label className="field"><span>Company Name (optional)</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
-              <label className="field"><span>Job Site Street</span><input value={street} onChange={(e) => setStreet(e.target.value)} required autoComplete="street-address" /></label>
-              <div className="two">
-                <label className="field"><span>City</span><input value={city} onChange={(e) => setCity(e.target.value)} required /></label>
-                <label className="field"><span>State</span>
-                  <select value={state} onChange={(e) => setState(e.target.value)}>
-                    {US_STATES.map((item) => <option key={item} value={item}>{item}</option>)}
-                  </select>
-                </label>
-              </div>
-              <label className="field"><span>ZIP</span><input value={zip} onChange={(e) => setZip(e.target.value)} required inputMode="numeric" /></label>
-              <div className="choices stack">
-                <button type="button" className={contact.fulfillment === FULFILLMENT.delivery ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.delivery })}>Delivery (LTL Freight or Full Truckload)</button>
-                <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>Warehouse Pickup — 136 Judd, Glenarm, IL</button>
-              </div>
-              <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
-              <p className="fine">Submitting sends your contact details and this material takeoff to The Spray Foam Supplier so Dan can prepare a quote with shipping and tax. Job site address is required for each new calculation.</p>
-              {error ? <p className="error">{error}</p> : null}
-              <div className="actions">
-                <button className="primary" disabled={busy} type="submit">{busy ? "Calculating…" : "Reveal Material List"}</button>
-                <button className="secondary" type="button" onClick={() => setGateOpen(false)}>Back</button>
-              </div>
-            </div>
-          </form>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -616,9 +654,13 @@ function ResultCard({ response }: { response: CalcResponse }) {
   const lines = Array.isArray(result.lines) ? (result.lines as { name: string; quantity: string; detail: string }[]) : [];
   return (
     <section className="result" id="calc-result">
-      <p className="banner">{response.confirmation}</p>
-      <div className="usage">{response.label}</div>
-      <p className="fine" style={{ marginTop: 8 }}>Job site: {response.jobAddress}</p>
+      <h2>Materials Needed for the Job</h2>
+      {response.confirmation && response.confirmation !== "Materials Needed for the Job" ? (
+        <p className="banner">{response.confirmation}</p>
+      ) : null}
+      {response.warning ? <p className="error" role="alert">{response.warning}</p> : null}
+      {response.label ? <div className="usage">{response.label}</div> : null}
+      {response.jobAddress ? <p className="fine" style={{ marginTop: 8 }}>Job site: {response.jobAddress}</p> : null}
       <div className="metrics" style={{ marginTop: 12 }}>
         {"wallSqFt" in result ? <Metric label="Wall sq ft" value={String(result.wallSqFt)} /> : null}
         {"roofSqFt" in result ? <Metric label="Roof sq ft" value={String(result.roofSqFt)} /> : null}

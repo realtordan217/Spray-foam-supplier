@@ -30,7 +30,7 @@ a { color: var(--gold-soft); }
 .app {
   width: min(760px, 100%);
   margin: 0 auto;
-  padding: 16px 14px 108px;
+  padding: 16px 14px 210px;
 }
 
 .topbar {
@@ -134,9 +134,10 @@ a { color: var(--gold-soft); }
 .card { padding: 16px; }
 .card h2 { margin: 0 0 4px; font-size: 1.15rem; }
 .card .lede { margin: 0 0 14px; color: var(--muted); font-size: 0.92rem; }
+.contact-card { margin-top: 12px; }
 
 .grid { display: grid; gap: 12px; }
-.two { display: grid; gap: 12px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 label.field { display: grid; gap: 6px; font-size: 0.86rem; font-weight: 700; }
 label.field span { color: var(--gold-soft); }
@@ -149,6 +150,7 @@ input, select, textarea {
   background: #08101d;
   color: var(--text);
   padding: 10px 12px;
+  scroll-margin-bottom: 160px;
 }
 
 textarea { min-height: 88px; resize: vertical; }
@@ -193,7 +195,9 @@ textarea { min-height: 88px; resize: vertical; }
   font-weight: 700;
 }
 
-.result, .paywall { padding: 16px; margin-top: 12px; }
+.result, .paywall { padding: 16px; margin-top: 12px; scroll-margin-bottom: 160px; }
+.result { margin-bottom: 12px; }
+.result h2 { margin: 0 0 10px; font-size: 1.2rem; }
 .banner {
   margin: 0 0 12px;
   padding: 12px;
@@ -226,24 +230,31 @@ textarea { min-height: 88px; resize: vertical; }
 .line strong { display: block; }
 .line span { color: var(--muted); font-size: 0.88rem; }
 
-.gate-backdrop {
+.calc-bar {
   position: fixed;
-  inset: 0;
-  background: rgba(5, 11, 24, 0.78);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 12px;
-  z-index: 20;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(760px, calc(100% - 16px));
+  bottom: 76px;
+  z-index: 12;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(13, 21, 38, 0.96);
+  box-shadow: var(--shadow);
 }
-.gate {
-  width: min(760px, 100%);
-  max-height: 92vh;
-  overflow: auto;
-  padding: 16px;
+.calc-bar .fine, .calc-bar .error { margin: 0 0 8px; }
+.materials-jump {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(204, 162, 70, 0.14);
+  color: var(--gold-soft);
+  font-weight: 800;
+  text-align: left;
 }
-.gate h2 { margin: 0 0 6px; }
-.gate .actions { display: grid; gap: 8px; margin-top: 12px; }
 
 .paywall h2 { margin-top: 0; }
 .paywall ul { padding-left: 18px; color: var(--muted); line-height: 1.5; }
@@ -278,12 +289,25 @@ textarea { min-height: 88px; resize: vertical; }
 
 .hp { position: absolute; left: -9999px; opacity: 0; height: 0; width: 0; }
 
+@media (max-width: 719px) {
+  .app { padding-top: 10px; }
+  .topbar { gap: 8px; margin-bottom: 10px; }
+  .brand img { width: min(168px, 48vw); }
+  .phones { grid-template-columns: 1fr 1fr; }
+  .phone { min-height: 42px; padding: 8px 10px; font-size: 0.82rem; }
+  .hero { padding: 12px; margin-bottom: 10px; }
+  .hero h1 { font-size: 1.15rem; }
+  .hero p { font-size: 0.88rem; }
+  .calc-bar { padding: 8px; }
+  .calc-bar .fine, .materials-jump { font-size: 0.82rem; }
+}
+
 @media (min-width: 720px) {
-  .app { padding: 24px 18px 40px; }
+  .app { padding: 24px 18px 140px; }
   .phones { grid-template-columns: 1fr 1fr; }
   .tabs { display: grid; }
   .dock { display: none; }
   .two { grid-template-columns: 1fr 1fr; }
-  .gate-backdrop { align-items: center; }
   .metrics { grid-template-columns: repeat(3, 1fr); }
+  .calc-bar { bottom: 12px; width: min(760px, calc(100% - 36px)); }
 }
