@@ -1,46 +1,51 @@
 import { randomUUID } from "node:crypto";
+import { readSessionUser } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { clientIp, json, readJson, sameOriginOk } from "@/lib/http";
-import { cleanText, isEmail, normalizeEmail, normalizePhone } from "@/lib/normalize";
+import { cleanText } from "@/lib/normalize";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   if (!sameOriginOk(request)) return json({ error: "Request blocked." }, 403);
+  const user = await readSessionUser(request);
+  if (!user) return json({ error: "Sign in to request Pro access." }, 401);
   const body = await readJson(request);
   if (!body) return json({ error: "Invalid request." }, 400);
   if (cleanText(body.website, 80)) return json({ ok: true });
 
-  const fullName = cleanText(body.fullName, 80);
-  const companyName = cleanText(body.companyName, 80);
-  const email = cleanText(body.email, 120);
-  const phone = cleanText(body.phone, 30);
   const note = cleanText(body.note, 400);
-  const phoneNorm = normalizePhone(phone);
-  if (fullName.length < 2 || !isEmail(email) || !phoneNorm) {
-    return json({ error: "Enter your name, email, and phone so The Spray Foam Supplier can set up Pro access." }, 400);
+  const ip = clientIp(request);
+  const recentIp = await sql<{ n: number }>(
+    "select count(*)::int as n from rate_events where bucket = $1 and created_at > now() - interval '1 hour'",
+    [`pro:${ip}`],
+  );
+  if ((recentIp[0]?.n ?? 0) >= 5) {
+    return json({ error: "Too many Pro requests from this connection. Call (877) 362-6552." }, 429);
   }
+  await sql("insert into rate_events (id, bucket) values ($1, $2)", [randomUUID(), `pro:${ip}`]);
 
   const recent = await sql<{ n: number }>(
-    "select count(*)::int as n from pro_requests where email_norm = $1 and created_at > now() - interval '1 day'",
-    [normalizeEmail(email)],
+    "select count(*)::int as n from pro_requests where user_id = $1 and created_at > now() - interval '1 day'",
+    [user.id],
   );
   if ((recent[0]?.n ?? 0) >= 3) {
     return json({ ok: true, message: "Your Pro request is already with The Spray Foam Supplier." });
   }
 
   await sql(
-    `insert into pro_requests (id, full_name, company_name, email, phone, email_norm, phone_norm, note)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `insert into pro_requests (id, full_name, company_name, email, phone, email_norm, phone_norm, note, user_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       randomUUID(),
-      fullName,
-      companyName || null,
-      email,
-      phone,
-      normalizeEmail(email),
-      phoneNorm,
-      note || `Pro request from ${clientIp(request)}`,
+      user.full_name,
+      user.company_name,
+      user.email,
+      user.phone,
+      user.email_norm,
+      user.phone_norm,
+      note || `Pro request from ${ip}`,
+      user.id,
     ],
   );
 

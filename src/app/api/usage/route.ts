@@ -1,22 +1,24 @@
+import { readSessionUser } from "@/lib/auth";
 import { FREE_LIMIT } from "@/lib/calc";
-import { json, readJson, sameOriginOk } from "@/lib/http";
-import { isEmail, normalizeEmail, normalizePhone } from "@/lib/normalize";
-import { usageCount, usageLabel } from "@/lib/usage";
+import { json, sameOriginOk } from "@/lib/http";
+import { remainingUsesLabel, usageCountForUser, usageLabel } from "@/lib/usage";
 
 export const dynamic = "force-dynamic";
 
+export async function GET(request: Request) {
+  return usageResponse(request);
+}
+
 export async function POST(request: Request) {
   if (!sameOriginOk(request)) return json({ error: "Request blocked." }, 403);
-  const body = await readJson(request);
-  if (!body) return json({ error: "Invalid request." }, 400);
-  const email = typeof body.email === "string" ? body.email : "";
-  const phone = typeof body.phone === "string" ? body.phone : "";
-  const phoneNorm = normalizePhone(phone);
-  if (!isEmail(email.trim()) || !phoneNorm) {
-    return json({ error: "Enter email and phone to check free calculations." }, 400);
-  }
+  return usageResponse(request);
+}
+
+async function usageResponse(request: Request) {
+  const user = await readSessionUser(request);
+  if (!user) return json({ error: "Sign in to check free calculations." }, 401);
   try {
-    const used = await usageCount(normalizeEmail(email), phoneNorm);
+    const used = await usageCountForUser(user.id);
     const paywalled = used >= FREE_LIMIT;
     const nextUse = Math.min(used + 1, FREE_LIMIT);
     return json({
@@ -24,16 +26,11 @@ export async function POST(request: Request) {
       remaining: Math.max(0, FREE_LIMIT - used),
       nextUse,
       paywalled,
-      label: paywalled ? "Free calculations used" : usageLabel(nextUse),
+      label: paywalled ? "Free calculations used" : remainingUsesLabel(used),
+      nextLabel: paywalled ? "Free calculations used" : usageLabel(nextUse),
     });
   } catch (error) {
     console.error("usage check failed", error instanceof Error ? error.message : "unknown");
-    return json({
-      used: 0,
-      remaining: FREE_LIMIT,
-      nextUse: 1,
-      paywalled: false,
-      label: usageLabel(1),
-    });
+    return json({ error: "Could not check remaining free calculations." }, 500);
   }
 }

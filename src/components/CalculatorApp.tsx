@@ -2,8 +2,15 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_FLAT_ROOF_PITCH, DEFAULT_POLE_BARN_PITCH, FULFILLMENT, WARRANTY_SPECS, pitchLabel, type CalculatorId } from "@/lib/calc";
-import { isEmail, normalizePhone } from "@/lib/normalize";
 import { runCalculator } from "@/lib/validate";
+
+type Account = {
+  id: string;
+  fullName: string;
+  companyName: string;
+  email: string;
+  phone: string;
+};
 
 type ContactMemory = {
   fullName: string;
@@ -14,12 +21,21 @@ type ContactMemory = {
   fulfillment: string;
 };
 
+const SOCIAL_LINKS = [
+  { label: "YouTube", href: "https://www.youtube.com/@TheLegacyBusinessGroup?sub_confirmation=1" },
+  { label: "TikTok", href: "https://www.tiktok.com/@thelegacybusinessgroup" },
+  { label: "Facebook", href: "https://www.facebook.com/104248918628198" },
+  { label: "TheSprayFoamSupplier.com", href: "https://thesprayfoamsupplier.com" },
+  { label: "Contractor Video Marketing", href: "https://legacycontentcreators.com/spray-foam-roofing" },
+] as const;
+
 type CalcResponse = {
   ok?: boolean;
   paywalled?: boolean;
   error?: string;
   warning?: string;
   label?: string;
+  remaining?: number;
   useNumber?: number;
   confirmation?: string;
   jobAddress?: string;
@@ -68,22 +84,38 @@ function num(value: string): number {
 }
 
 function contactError(contact: ContactMemory): string | null {
-  const missing: string[] = [];
-  if (contact.fullName.trim().length < 2) missing.push("full name");
-  if (!normalizePhone(contact.phone)) missing.push("10-digit phone number");
-  if (!isEmail(contact.email.trim())) missing.push("email address");
-  if (contact.jobSiteAddress.trim().length < 8) missing.push("job site address");
-  if (missing.length === 0) return null;
-  if (missing.length === 1) return `Enter your ${missing[0]}.`;
-  return `Enter your ${missing.slice(0, -1).join(", ")}, and ${missing[missing.length - 1]}.`;
+  if (contact.jobSiteAddress.trim().length < 8) return "Enter the job site address.";
+  return null;
+}
+
+function FollowConnect() {
+  return (
+    <section className="follow" aria-label="Follow and Connect">
+      <h2>Follow & Connect</h2>
+      <div className="follow-links">
+        {SOCIAL_LINKS.map((item) => (
+          <a key={item.href} className="follow-link" href={item.href} target="_blank" rel="noopener noreferrer">
+            {item.label}
+          </a>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 export function CalculatorApp() {
   const [tab, setTab] = useState<CalculatorId>("poleBarn");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [usageLabel, setUsageLabel] = useState("Free Calculation 1 of 5");
+  const [usageLabel, setUsageLabel] = useState("5 of 5 Free Uses Left");
   const [paywalled, setPaywalled] = useState(false);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [proOpen, setProOpen] = useState(false);
+  const [justSignedUp, setJustSignedUp] = useState(false);
   const [response, setResponse] = useState<CalcResponse | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const contactRef = useRef<HTMLElement | null>(null);
@@ -135,11 +167,39 @@ export function CalculatorApp() {
 
   useEffect(() => {
     const remembered = loadContact();
-    setContact(remembered);
-    if (remembered.email && remembered.phone) {
-      void refreshUsage(remembered.email, remembered.phone);
-    }
+    setContact((current) => ({ ...current, jobSiteAddress: remembered.jobSiteAddress, fulfillment: remembered.fulfillment }));
+    void refreshSession();
   }, []);
+
+  async function refreshSession() {
+    try {
+      const res = await fetch("/api/auth/me");
+      const data = (await res.json()) as {
+        user?: Account | null;
+        remaining?: number;
+        paywalled?: boolean;
+        label?: string;
+      };
+      if (data.user) {
+        setAccount(data.user);
+        setContact((current) => ({
+          ...current,
+          fullName: data.user?.fullName || "",
+          companyName: data.user?.companyName || "",
+          email: data.user?.email || "",
+          phone: data.user?.phone || "",
+        }));
+        if (data.label) setUsageLabel(data.label);
+        setPaywalled(Boolean(data.paywalled));
+      } else {
+        setAccount(null);
+      }
+    } catch {
+      setAccount(null);
+    } finally {
+      setAuthReady(true);
+    }
+  }
 
   const inputs = useMemo(() => {
     if (tab === "poleBarn") {
@@ -210,23 +270,44 @@ export function CalculatorApp() {
     setPaywalled(false);
   }
 
-  async function refreshUsage(email: string, phone: string) {
+  async function submitAuth(event: FormEvent) {
+    event.preventDefault();
+    setAuthError("");
+    setBusy(true);
     try {
-      const res = await fetch("/api/usage", {
+      const res = await fetch(authMode === "signup" ? "/api/auth/signup" : "/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, phone }),
+        body: JSON.stringify({
+          fullName: contact.fullName,
+          companyName: contact.companyName,
+          email: contact.email,
+          phone: contact.phone,
+          password,
+        }),
       });
-      const data = (await res.json()) as { label?: string; paywalled?: boolean; error?: string };
-      if (!res.ok) {
-        setError(data.error || "Could not check remaining free calculations.");
+      const data = (await res.json()) as { error?: string; user?: Account };
+      if (!res.ok || !data.user) {
+        setAuthError(data.error || "Could not sign in.");
         return;
       }
-      if (data.label) setUsageLabel(data.label);
-      if (data.paywalled) setPaywalled(true);
+      setPassword("");
+      setJustSignedUp(authMode === "signup");
+      await refreshSession();
     } catch {
-      setError("Could not check remaining free calculations. You can still calculate materials.");
+      setAuthError("Network problem. Call (877) 362-6552.");
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setAccount(null);
+    setPaywalled(false);
+    setProOpen(false);
+    setResponse(null);
+    setUsageLabel("5 of 5 Free Uses Left");
   }
 
   function localResult(jobAddress: string, warning?: string): CalcResponse | null {
@@ -253,6 +334,14 @@ export function CalculatorApp() {
       return;
     }
 
+    if (!account) {
+      setError("Create a free account or sign in before calculating.");
+      return;
+    }
+    if (paywalled) {
+      setProOpen(true);
+      return;
+    }
     const missingContact = contactError(contact);
     if (missingContact) {
       setError(`${missingContact} Then tap Calculate Materials to send the takeoff.`);
@@ -277,7 +366,8 @@ export function CalculatorApp() {
       const data = (await res.json()) as CalcResponse;
       if (res.status === 402 || data.paywalled) {
         setPaywalled(true);
-        setUsageLabel("Free calculations used");
+        setUsageLabel("0 of 5 Free Uses Left");
+        setProOpen(true);
         setResponse(localResult(contact.jobSiteAddress, "Free calculations are used. Materials are still shown below."));
         window.setTimeout(() => scrollTo(resultRef.current), 50);
         return;
@@ -292,8 +382,12 @@ export function CalculatorApp() {
         window.setTimeout(() => scrollTo(resultRef.current), 50);
         return;
       }
-      localStorage.setItem(CONTACT_KEY, JSON.stringify(contact));
-      setUsageLabel(data.label || usageLabel);
+      localStorage.setItem(CONTACT_KEY, JSON.stringify({ ...contact, jobSiteAddress: contact.jobSiteAddress }));
+      if (typeof data.remaining === "number") {
+        setUsageLabel(`${data.remaining} of 5 Free Uses Left`);
+      } else {
+        setUsageLabel(data.label || usageLabel);
+      }
       setResponse(data);
       window.setTimeout(() => scrollTo(resultRef.current), 50);
     } catch {
@@ -314,11 +408,10 @@ export function CalculatorApp() {
     setBusy(true);
     setProMessage("");
     try {
-      const remembered = contact.email ? contact : loadContact();
       const res = await fetch("/api/pro-request", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...remembered, note: proNote, website }),
+        body: JSON.stringify({ note: proNote, website }),
       });
       const data = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
@@ -353,6 +446,12 @@ export function CalculatorApp() {
         <div className="brand-copy">
           <p>TheSprayFoamSupplier.com · Authorized UltraTite® Distributor · Contractor Calculator</p>
         </div>
+        <div className="account-bar">
+          <span className="free-badge">FREE VERSION</span>
+          <button className="subscribe" type="button" onClick={() => setProOpen(true)}>Subscribe to Pro ($29/mo)</button>
+          {account ? <span className="usage">{usageLabel}</span> : null}
+          {account ? <button className="signout" type="button" onClick={() => void signOut()}>Sign Out</button> : null}
+        </div>
         <div className="phones">
           <a className="phone" href="tel:+18773626552">
             <span>Call</span>
@@ -365,11 +464,43 @@ export function CalculatorApp() {
         <h1>Job-site material calculator</h1>
         <p>
           Enter the job measurements to see the materials needed. No material prices are shown here.
-          Add your name, phone, email, and job site address, then tap Calculate Materials to send the takeoff to The Spray Foam Supplier.
+          {account
+            ? " Your account details are already saved. Enter the job site address, then tap Calculate Materials to send the takeoff to The Spray Foam Supplier."
+            : " Create a free contractor account or sign in before using the calculators."}
         </p>
-        <div className="usage">{usageLabel}</div>
+        {account ? <div className="usage">{usageLabel}</div> : null}
       </section>
 
+      <FollowConnect />
+
+      {!authReady ? <p className="note">Loading your contractor account…</p> : null}
+
+      {authReady && !account ? (
+        <section className="card auth-card">
+          <h2>{authMode === "signup" ? "Create Free Account" : "Sign In"}</h2>
+          <p className="lede">A free contractor account is required before using the calculators. The 5 free calculations stay with this account.</p>
+          <div className="choices">
+            <button type="button" className={authMode === "signup" ? "choice active" : "choice"} onClick={() => setAuthMode("signup")}>Create Free Account</button>
+            <button type="button" className={authMode === "signin" ? "choice active" : "choice"} onClick={() => setAuthMode("signin")}>Sign In</button>
+          </div>
+          <form className="grid" onSubmit={submitAuth} style={{ marginTop: 12 }}>
+            {authMode === "signup" ? (
+              <>
+                <label className="field"><span>Full Name</span><input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} autoComplete="name" /></label>
+                <label className="field"><span>Company Name</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
+                <label className="field"><span>Phone Number</span><input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} autoComplete="tel" inputMode="tel" /></label>
+              </>
+            ) : null}
+            <label className="field"><span>Email Address</span><input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} autoComplete="email" /></label>
+            <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={authMode === "signup" ? "new-password" : "current-password"} /></label>
+            {authError ? <p className="error" role="alert">{authError}</p> : null}
+            <button className="primary" disabled={busy} type="submit">{busy ? "Please wait…" : authMode === "signup" ? "Create Free Account" : "Sign In"}</button>
+          </form>
+        </section>
+      ) : null}
+
+      {account ? (
+        <>
       <nav className="tabs" aria-label="Calculators">
         {TABS.map((item) => (
           <button
@@ -383,46 +514,6 @@ export function CalculatorApp() {
         ))}
       </nav>
 
-      {paywalled ? (
-        <section className="paywall">
-          <h2>Spray Foam Supplier Pro — $29/month</h2>
-          <p className="price">Unlimited job-site calculations</p>
-          <ul>
-            <li>Unlimited calculations</li>
-            <li>Saved job history</li>
-            <li>Branded customer bid PDFs</li>
-            <li>Priority material quotes</li>
-          </ul>
-          <form className="grid" onSubmit={requestPro}>
-            <label className="field">
-              <span>Full Name</span>
-              <input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Phone Number</span>
-              <input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Email Address</span>
-              <input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Company Name (optional)</span>
-              <input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} />
-            </label>
-            <label className="field">
-              <span>Note (optional)</span>
-              <textarea value={proNote} onChange={(e) => setProNote(e.target.value)} />
-            </label>
-            <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
-            <button className="primary" disabled={busy} type="submit">Request Pro Access</button>
-          </form>
-          {proMessage ? <p className="note" style={{ marginTop: 12 }}>{proMessage}</p> : null}
-          <p style={{ marginTop: 12 }}>
-            <a className="phone" href="tel:+18773626552"><span>Call</span>(877) 362-6552</a>
-          </p>
-        </section>
-      ) : (
         <section className="card" ref={measureRef} id="measurements">
           {tab === "poleBarn" ? (
             <>
@@ -579,7 +670,6 @@ export function CalculatorApp() {
             </>
           ) : null}
         </section>
-      )}
 
       {shownResult?.result ? (
         <div ref={resultRef}>
@@ -589,20 +679,16 @@ export function CalculatorApp() {
 
       {!paywalled ? (
         <section className="card contact-card" ref={contactRef} id="contact-fields">
-          <h2>Your contact details</h2>
-          <p className="lede">Name, phone, email, and job site address are required to send this takeoff for a quote.</p>
+          <h2>Job site</h2>
+          <p className="lede">Signed in as {account.fullName}. Enter the job site address for this takeoff.</p>
           <form className="grid" onSubmit={submitCalculation}>
-            <label className="field"><span>Full Name</span><input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} autoComplete="name" /></label>
-            <label className="field"><span>Phone Number</span><input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} autoComplete="tel" inputMode="tel" /></label>
-            <label className="field"><span>Email Address</span><input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} autoComplete="email" /></label>
             <label className="field"><span>Job Site Address</span><input value={contact.jobSiteAddress} onChange={(e) => setContact({ ...contact, jobSiteAddress: e.target.value })} autoComplete="street-address" /></label>
-            <label className="field"><span>Company Name (optional)</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
             <div className="choices stack">
               <button type="button" className={contact.fulfillment === FULFILLMENT.delivery ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.delivery })}>Delivery (LTL Freight or Full Truckload)</button>
               <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>{FULFILLMENT.pickup}</button>
             </div>
             <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
-            <p className="fine">Submitting sends your contact details and this material takeoff to The Spray Foam Supplier so they can prepare a quote with shipping and tax.</p>
+            <p className="fine">Submitting sends your saved account details and this material takeoff to The Spray Foam Supplier so they can prepare a quote with shipping and tax.</p>
             <button className="primary" disabled={busy} type="submit">{busy ? "Calculating…" : "Calculate Materials"}</button>
           </form>
         </section>
@@ -623,24 +709,52 @@ export function CalculatorApp() {
           </button>
         </div>
       ) : null}
+        </>
+      ) : null}
+
+      {justSignedUp && account ? <FollowConnect /> : null}
 
       <footer className="footer">
+        <FollowConnect />
         <p>The Spray Foam Supplier · TheSprayFoamSupplier.com · Call (877) 362-6552</p>
         <p>Pickup available in Illinois and Texas — LTL loads shipped daily. Quantities are planning takeoffs. The Spray Foam Supplier will confirm the material quote, shipping, and tax.</p>
       </footer>
 
-      <nav className="dock" aria-label="Calculator tabs">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            className={tab === item.id ? "active" : ""}
-            type="button"
-            onClick={() => switchTab(item.id)}
-          >
-            {item.short}
-          </button>
-        ))}
-      </nav>
+      {account ? (
+        <nav className="dock" aria-label="Calculator tabs">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              className={tab === item.id ? "active" : ""}
+              type="button"
+              onClick={() => switchTab(item.id)}
+            >
+              {item.short}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {proOpen ? (
+        <div className="gate-backdrop">
+          <section className="gate">
+            <h2>Subscribe to Pro</h2>
+            <p className="price">$29/month</p>
+            <p className="lede">Unlimited job-site calculations. Your account details are filled in below.</p>
+            <form className="grid" onSubmit={requestPro}>
+              <label className="field"><span>Full Name</span><input value={account?.fullName || contact.fullName} readOnly /></label>
+              <label className="field"><span>Company Name</span><input value={account?.companyName || contact.companyName} readOnly /></label>
+              <label className="field"><span>Phone Number</span><input value={account?.phone || contact.phone} readOnly /></label>
+              <label className="field"><span>Email Address</span><input value={account?.email || contact.email} readOnly /></label>
+              <label className="field"><span>Note (optional)</span><textarea value={proNote} onChange={(e) => setProNote(e.target.value)} /></label>
+              <button className="primary" disabled={busy || !account} type="submit">{account ? "Request Pro Access" : "Sign in to subscribe"}</button>
+              <button className="secondary" type="button" onClick={() => setProOpen(false)}>Close</button>
+            </form>
+            {proMessage ? <p className="note" style={{ marginTop: 12 }}>{proMessage}</p> : null}
+            <FollowConnect />
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

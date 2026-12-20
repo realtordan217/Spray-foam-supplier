@@ -9,6 +9,7 @@ import {
   pitchSlopeFactor,
 } from "../src/lib/calc.ts";
 import { buildFormBody, googleFormLive } from "../src/lib/google-form.ts";
+import { hashPassword, verifyPassword } from "../src/lib/auth.ts";
 import { clientIp } from "../src/lib/http.ts";
 import { normalizePhone } from "../src/lib/normalize.ts";
 import { parseContact } from "../src/lib/validate.ts";
@@ -207,9 +208,17 @@ test("job site address can be a single required field", () => {
   assert.equal(parsed.contact?.jobAddress, "100 Main St, Springfield, IL 62701");
 });
 
+test("contractor passwords hash with a per-user salt", () => {
+  const first = hashPassword("correct horse");
+  const second = hashPassword("correct horse");
+  assert.notEqual(first.salt, second.salt);
+  assert.equal(verifyPassword("correct horse", first.salt, first.hash), true);
+  assert.equal(verifyPassword("wrong horse", first.salt, first.hash), false);
+});
+
 test("rate limit uses the proxy hop instead of a visitor-supplied forwarded IP", () => {
   const request = new Request("http://localhost/api/calculate", {
-    headers: { "x-forwarded-for": "1.1.1.1, 203.0.113.9" },
+    headers: { "x-real-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1, 203.0.113.9" },
   });
   assert.equal(clientIp(request), "203.0.113.9");
 });

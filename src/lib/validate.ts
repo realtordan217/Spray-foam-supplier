@@ -44,6 +44,27 @@ function inRange(value: number | null, min: number, max: number): value is numbe
   return value !== null && value >= min && value <= max;
 }
 
+export function parseJobSite(body: Record<string, unknown>): { jobAddress?: string; fulfillment?: string; error?: string } {
+  const street = cleanText(body.street, 120);
+  const city = cleanText(body.city, 60);
+  const state = cleanText(body.state, 2).toUpperCase();
+  const zip = cleanText(body.zip, 10);
+  const jobSiteAddress = cleanText(body.jobSiteAddress ?? body.jobAddress, 200);
+  const fulfillmentRaw = cleanText(body.fulfillment, 80);
+  const structuredAddress =
+    street.length >= 3 &&
+    city.length >= 2 &&
+    US_STATES.includes(state as (typeof US_STATES)[number]) &&
+    /^\d{5}(-\d{4})?$/.test(zip);
+  if (!structuredAddress && jobSiteAddress.length < 8) {
+    return { error: "Enter the job site address." };
+  }
+  return {
+    jobAddress: structuredAddress ? `${street}, ${city}, ${state} ${zip}` : jobSiteAddress,
+    fulfillment: fulfillmentRaw === FULFILLMENT.pickup ? FULFILLMENT.pickup : FULFILLMENT.delivery,
+  };
+}
+
 export function parseContact(body: Record<string, unknown>): { contact?: ContactInput; error?: string } {
   const fullName = cleanText(body.fullName, 80);
   const companyName = cleanText(body.companyName, 80);
