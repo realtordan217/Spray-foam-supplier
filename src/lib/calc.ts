@@ -20,7 +20,7 @@ export const PRIMARY_MATERIAL = {
 
 export const FULFILLMENT = {
   delivery: "Delivery (LTL Freight or Full Truckload)",
-  pickup: "Warehouse Pickup — 136 Judd, Glenarm, IL",
+  pickup: "Pickup available in Illinois and Texas — LTL loads shipped daily",
 } as const;
 
 export type FoamKind = "openCell" | "closedCell";
@@ -28,7 +28,10 @@ export type RoofDensity = "2.8" | "3.0";
 export type CoatingKind = "silicone" | "acrylic" | "polyurea";
 export type PrimerKind = "gp" | "metal";
 export type Coverage = "wallsRoof" | "walls" | "roof";
-export type Pitch = "low" | "steep";
+export type Pitch = number;
+export const DEFAULT_POLE_BARN_PITCH = 4;
+export const DEFAULT_FLAT_ROOF_PITCH = 0;
+export const POLE_BARN_ROOF_OVERHANG_FT = 2;
 export type WarrantyYears = "10" | "15" | "20";
 export type CalculatorId = "poleBarn" | "roofing" | "warranty" | "wallsAttic";
 
@@ -69,6 +72,21 @@ function round(value: number, digits = 2): number {
 export function wasteMultiplier(wastePct: number): number {
   return 1 + wastePct / 100;
 }
+
+export function pitchSlopeFactor(rise: number): number {
+  return round(Math.sqrt(1 + (rise / 12) ** 2), 3);
+}
+
+export function pitchLabel(rise: number): string {
+  const factor = pitchSlopeFactor(rise).toFixed(3);
+  return rise === 0 ? `0/12 Flat — ${factor}×` : `${rise}/12 · ${factor}×`;
+}
+
+export function isRoofPitch(value: unknown): value is Pitch {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 24;
+}
+
+export const isPoleBarnPitch = isRoofPitch;
 
 export function boardFeet(sqFt: number, thicknessIn: number, wastePct: number): number {
   return sqFt * thicknessIn * wasteMultiplier(wastePct);
@@ -166,6 +184,10 @@ export type PoleBarnResult = {
   calculator: "poleBarn";
   wallSqFt: number;
   roofSqFt: number;
+  roofFootprintSqFt: number;
+  pitchRise: number;
+  pitchFactor: number;
+  pitchLabel: string;
   totalSqFt: number;
   wallThicknessIn: number;
   roofThicknessIn: number;
@@ -185,7 +207,9 @@ export type PoleBarnResult = {
 
 export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
   const wallSqFt = (2 * input.lengthFt + 2 * input.widthFt) * input.wallHeightFt;
-  const roofSqFt = (input.widthFt + 2) * input.lengthFt;
+  const roofFootprintSqFt = (input.widthFt + POLE_BARN_ROOF_OVERHANG_FT) * input.lengthFt;
+  const pitchFactor = pitchSlopeFactor(input.pitch);
+  const roofSqFt = roofFootprintSqFt * pitchFactor;
   const useWalls = input.coverage !== "roof";
   const useRoof = input.coverage !== "walls";
   const totalSqFt = (useWalls ? wallSqFt : 0) + (useRoof ? roofSqFt : 0);
@@ -199,13 +223,11 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
   const primaryMaterial = input.foam === "openCell" ? PRIMARY_MATERIAL.openCell : PRIMARY_MATERIAL.closedCell;
   const coverageLabel =
     input.coverage === "wallsRoof" ? "Walls & Roof Deck" : input.coverage === "walls" ? "Walls Only" : "Roof Deck Only";
-  const pitchNote =
-    input.pitch === "steep"
-      ? "Steeper than 4/12 needs a custom roof check. These roof deck numbers are a planning takeoff until that check is done."
-      : null;
+  const selectedPitch = pitchLabel(input.pitch);
+  const pitchNote = `Roof deck area = horizontal footprint × ${pitchFactor.toFixed(3)} slope factor for ${input.pitch}/12 pitch.`;
   const specs = [
     `${input.lengthFt} ft L x ${input.widthFt} ft W x ${input.wallHeightFt} ft walls`,
-    `Pitch: ${input.pitch === "steep" ? "Steeper than 4/12" : "4/12 or less"}`,
+    `Pitch: ${selectedPitch}`,
     `Coverage: ${coverageLabel}`,
     useWalls ? `Wall thickness: ${input.wallThicknessIn} in` : null,
     useRoof ? `Roof thickness: ${input.roofThicknessIn} in` : null,
@@ -215,7 +237,8 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
     .join(" | ");
   const breakdown = [
     `Wall sq ft: ${round(wallSqFt, 1)}`,
-    `Roof sq ft: ${round(roofSqFt, 1)}`,
+    `Roof pitch: ${selectedPitch}`,
+    `Roof deck sq ft: ${round(roofSqFt, 1)}`,
     `Covered sq ft: ${round(totalSqFt, 1)}`,
     `Board feet with waste: ${round(totalBoardFeet, 1)}`,
     `Sets: ${sets.exact} exact, ${sets.whole} whole`,
@@ -225,6 +248,10 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
     calculator: "poleBarn",
     wallSqFt: round(wallSqFt, 1),
     roofSqFt: round(roofSqFt, 1),
+    roofFootprintSqFt: round(roofFootprintSqFt, 1),
+    pitchRise: input.pitch,
+    pitchFactor,
+    pitchLabel: selectedPitch,
     totalSqFt: round(totalSqFt, 1),
     wallThicknessIn: input.wallThicknessIn,
     roofThicknessIn: input.roofThicknessIn,
@@ -251,6 +278,7 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
 
 export type RoofingInput = {
   roofSqFt: number;
+  pitch: Pitch;
   density: RoofDensity;
   thicknessIn: number;
   coating: CoatingKind;
@@ -263,6 +291,11 @@ export type RoofingInput = {
 export type RoofingResult = {
   calculator: "roofing" | "warranty";
   roofSqFt: number;
+  roofFootprintSqFt: number;
+  pitchRise: number;
+  pitchFactor: number;
+  pitchLabel: string;
+  pitchNote: string;
   density: RoofDensity;
   thicknessIn: number;
   coating: CoatingKind;
@@ -357,10 +390,13 @@ function formExtras(
 }
 
 export function calculateRoofing(input: RoofingInput, warrantyLabel: string | null = null): RoofingResult {
-  const totalBoardFeet = boardFeet(input.roofSqFt, input.thicknessIn, input.wastePct);
+  const pitchFactor = pitchSlopeFactor(input.pitch);
+  const roofDeckSqFt = input.roofSqFt * pitchFactor;
+  const selectedPitch = pitchLabel(input.pitch);
+  const totalBoardFeet = boardFeet(roofDeckSqFt, input.thicknessIn, input.wastePct);
   const sets = setsFromBoardFeet(totalBoardFeet, YIELD_BOARD_FEET.roofing);
-  const coatingPack = packageGallons(coatingGallons(input.roofSqFt, input.coating, input.coatingMils, input.wastePct));
-  const primerPack = input.primerNeeded ? packageGallons(primerGallons(input.roofSqFt, input.wastePct)) : null;
+  const coatingPack = packageGallons(coatingGallons(roofDeckSqFt, input.coating, input.coatingMils, input.wastePct));
+  const primerPack = input.primerNeeded ? packageGallons(primerGallons(roofDeckSqFt, input.wastePct)) : null;
   const primaryMaterial = roofingPrimary(input.density);
   const mapped = formExtras(input.coating, coatingPack, input.primerNeeded, input.primer, primerPack);
   const lines: MaterialLine[] = [
@@ -380,7 +416,9 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
   }
   const specs = [
     warrantyLabel ? `Warranty target: ${warrantyLabel}` : null,
-    `Roof area: ${input.roofSqFt} sq ft`,
+    `Roof footprint: ${input.roofSqFt} sq ft`,
+    `Pitch: ${selectedPitch}`,
+    `Roof deck: ${round(roofDeckSqFt, 1)} sq ft`,
     `Foam: ${primaryMaterial} at ${input.thicknessIn} in`,
     `Coating: ${coatingLabel(input.coating)} at ${input.coatingMils} mils DFT`,
     input.primerNeeded ? `Primer: ${primerLabel(input.primer)}` : "Primer: none",
@@ -394,7 +432,12 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
 
   return {
     calculator: warrantyLabel ? "warranty" : "roofing",
-    roofSqFt: input.roofSqFt,
+    roofSqFt: round(roofDeckSqFt, 1),
+    roofFootprintSqFt: round(input.roofSqFt, 1),
+    pitchRise: input.pitch,
+    pitchFactor,
+    pitchLabel: selectedPitch,
+    pitchNote: `Roof deck area = horizontal footprint × ${pitchFactor.toFixed(3)} slope factor for ${input.pitch}/12 pitch.`,
     density: input.density,
     thicknessIn: input.thicknessIn,
     coating: input.coating,
@@ -420,6 +463,7 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
 export type WarrantyInput = {
   warranty: WarrantyYears;
   roofSqFt: number;
+  pitch: Pitch;
   coating: "silicone" | "acrylic";
   density: RoofDensity;
   primerNeeded: boolean;
@@ -432,6 +476,7 @@ export function calculateWarranty(input: WarrantyInput): RoofingResult {
   return calculateRoofing(
     {
       roofSqFt: input.roofSqFt,
+      pitch: input.pitch,
       density: input.density,
       thicknessIn: spec.foamInches,
       coating: input.coating,

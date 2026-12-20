@@ -6,16 +6,22 @@ import {
   calculateWallsAttic,
   calculateWarranty,
   packageGallons,
+  pitchSlopeFactor,
 } from "../src/lib/calc.ts";
 import { buildFormBody, googleFormLive } from "../src/lib/google-form.ts";
+import { hashPassword, verifyPassword } from "../src/lib/auth.ts";
+import { effectiveProStatus, extendPaidThrough, hasProAccess } from "../src/lib/pro.ts";
+import { clientIp } from "../src/lib/http.ts";
 import { normalizePhone } from "../src/lib/normalize.ts";
+import { cleanText } from "../src/lib/normalize.ts";
+import { parseContact, parseJobSite } from "../src/lib/validate.ts";
 
 test("pole barn geometry matches the worksheet", () => {
   const result = calculatePoleBarn({
     lengthFt: 40,
     widthFt: 30,
     wallHeightFt: 12,
-    pitch: "low",
+    pitch: 4,
     coverage: "wallsRoof",
     foam: "openCell",
     wallThicknessIn: 3.5,
@@ -23,10 +29,12 @@ test("pole barn geometry matches the worksheet", () => {
     wastePct: 10,
   });
   assert.equal(result.wallSqFt, 1680);
-  assert.equal(result.roofSqFt, 1280);
-  assert.equal(result.totalSqFt, 2960);
-  assert.equal(result.boardFeet, 11396);
-  assert.equal(result.setsExact, 0.67);
+  assert.equal(result.roofFootprintSqFt, 1280);
+  assert.equal(result.pitchFactor, 1.054);
+  assert.equal(result.roofSqFt, 1349.1);
+  assert.equal(result.totalSqFt, 3029.1);
+  assert.equal(result.boardFeet, 11662.1);
+  assert.equal(result.setsExact, 0.69);
   assert.equal(result.setsWhole, 1);
   assert.equal(result.rValueWall, 12.95);
   assert.equal(result.primaryMaterial, "Open Cell Spray Foam (0.5 lb)");
@@ -37,24 +45,62 @@ test("split closed-cell thickness uses separate wall and roof inches", () => {
     lengthFt: 40,
     widthFt: 30,
     wallHeightFt: 12,
-    pitch: "steep",
+    pitch: 6,
     coverage: "wallsRoof",
     foam: "closedCell",
     wallThicknessIn: 2,
     roofThicknessIn: 3,
     wastePct: 10,
   });
-  assert.equal(result.boardFeet, 7920);
+  assert.equal(result.pitchFactor, 1.118);
+  assert.equal(result.roofSqFt, 1431);
+  assert.equal(result.boardFeet, 8418.4);
   assert.equal(result.setsWhole, 2);
   assert.equal(result.rValueWall, 14.5);
   assert.equal(result.rValueRoof, 21.75);
-  assert.match(result.pitchNote || "", /custom roof check/);
+  assert.match(result.pitchLabel, /6\/12/);
   assert.equal(result.primaryMaterial, "Closed Cell Spray Foam (2.0 lb HFO)");
+});
+
+test("pole barn roof pitch multipliers match Calculator.net slope factors", () => {
+  assert.equal(pitchSlopeFactor(0), 1);
+  assert.equal(pitchSlopeFactor(1), 1.003);
+  assert.equal(pitchSlopeFactor(4), 1.054);
+  assert.equal(pitchSlopeFactor(6), 1.118);
+  assert.equal(pitchSlopeFactor(12), 1.414);
+  assert.equal(pitchSlopeFactor(24), 2.236);
+
+  const flat = calculatePoleBarn({
+    lengthFt: 40,
+    widthFt: 30,
+    wallHeightFt: 12,
+    pitch: 0,
+    coverage: "roof",
+    foam: "closedCell",
+    wallThicknessIn: 0,
+    roofThicknessIn: 2,
+    wastePct: 0,
+  });
+  const steep = calculatePoleBarn({
+    lengthFt: 40,
+    widthFt: 30,
+    wallHeightFt: 12,
+    pitch: 12,
+    coverage: "roof",
+    foam: "closedCell",
+    wallThicknessIn: 0,
+    roofThicknessIn: 2,
+    wastePct: 0,
+  });
+  assert.equal(flat.roofSqFt, 1280);
+  assert.equal(steep.roofSqFt, 1809.9);
+  assert.equal(steep.pitchLabel, "12/12 · 1.414×");
 });
 
 test("roofing takeoff packages silicone and primer", () => {
   const result = calculateRoofing({
     roofSqFt: 2000,
+    pitch: 0,
     density: "2.8",
     thicknessIn: 1.5,
     coating: "silicone",
@@ -70,12 +116,36 @@ test("roofing takeoff packages silicone and primer", () => {
   assert.equal(result.coatingPack.pails, 7);
   assert.equal(result.primerPack?.gallons, 11);
   assert.equal(result.secondaryMaterial, "GreenSil 100 Silicone (5 gal pail)");
+  assert.equal(result.roofSqFt, 2000);
+  assert.equal(result.pitchFactor, 1);
+});
+
+test("roofing pitch multiplies footprint into deck area and materials", () => {
+  const result = calculateRoofing({
+    roofSqFt: 2000,
+    pitch: 4,
+    density: "2.8",
+    thicknessIn: 1.5,
+    coating: "silicone",
+    coatingMils: 20,
+    primerNeeded: true,
+    primer: "gp",
+    wastePct: 10,
+  });
+  assert.equal(result.pitchFactor, 1.054);
+  assert.equal(result.roofFootprintSqFt, 2000);
+  assert.equal(result.roofSqFt, 2108);
+  assert.equal(result.boardFeet, 3478.2);
+  assert.equal(result.setsWhole, 2);
+  assert.equal(result.coatingPack.gallons, 34.78);
+  assert.equal(result.primerPack?.gallons, 11.59);
 });
 
 test("warranty builder applies the 20-year spec", () => {
   const result = calculateWarranty({
     warranty: "20",
     roofSqFt: 2000,
+    pitch: 0,
     coating: "silicone",
     density: "2.8",
     primerNeeded: false,
@@ -87,6 +157,23 @@ test("warranty builder applies the 20-year spec", () => {
   assert.equal(result.boardFeet, 4400);
   assert.equal(result.setsWhole, 2);
   assert.equal(result.coatingPack.gallons, 49.5);
+});
+
+test("warranty pitch increases roof deck area and coating quantity", () => {
+  const result = calculateWarranty({
+    warranty: "20",
+    roofSqFt: 2000,
+    pitch: 6,
+    coating: "silicone",
+    density: "2.8",
+    primerNeeded: false,
+    primer: "gp",
+    wastePct: 10,
+  });
+  assert.equal(result.pitchFactor, 1.118);
+  assert.equal(result.roofSqFt, 2236);
+  assert.equal(result.boardFeet, 4919.2);
+  assert.equal(result.coatingPack.gallons, 55.34);
 });
 
 test("wall and attic yield uses the selected foam set size", () => {
@@ -113,6 +200,46 @@ test("phone numbers normalize to 10 digits", () => {
   assert.equal(normalizePhone("555-0100"), null);
 });
 
+test("job site address can be a single required field", () => {
+  const parsed = parseContact({
+    fullName: "Test Contractor",
+    email: "crew@example.com",
+    phone: "2175550100",
+    jobSiteAddress: "100 Main St, Springfield, IL 62701",
+  });
+  assert.equal(parsed.contact?.jobAddress, "100 Main St, Springfield, IL 62701");
+});
+
+test("job site addresses drop control characters before saving", () => {
+  assert.equal(cleanText("100 Main St\u0000 Springfield", 200), "100 Main St Springfield");
+  const parsed = parseJobSite({ jobSiteAddress: "100 Main St\u0000, Springfield, IL 62701" });
+  assert.equal(parsed.jobAddress, "100 Main St, Springfield, IL 62701");
+});
+
+test("pro access stays active through the 3-day grace period", () => {
+  const account = { pro_plan: "monthly", pro_status: "active", pro_paid_through: "2026-01-10" };
+  assert.equal(hasProAccess(account, "2026-01-10"), true);
+  assert.equal(hasProAccess(account, "2026-01-13"), true);
+  assert.equal(effectiveProStatus(account, "2026-01-14"), "paused");
+  assert.equal(extendPaidThrough("2026-01-10", "monthly", "2026-01-01"), "2026-02-09");
+  assert.equal(extendPaidThrough(null, "annual", "2026-01-01"), "2027-01-01");
+});
+
+test("contractor passwords hash with a per-user salt", () => {
+  const first = hashPassword("correct horse");
+  const second = hashPassword("correct horse");
+  assert.notEqual(first.salt, second.salt);
+  assert.equal(verifyPassword("correct horse", first.salt, first.hash), true);
+  assert.equal(verifyPassword("wrong horse", first.salt, first.hash), false);
+});
+
+test("rate limit uses the proxy hop instead of a visitor-supplied forwarded IP", () => {
+  const request = new Request("http://localhost/api/calculate", {
+    headers: { "x-real-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1, 203.0.113.9" },
+  });
+  assert.equal(clientIp(request), "203.0.113.9");
+});
+
 test("google form payload uses the verified entry ids and stays mocked in tests", () => {
   process.env.GOOGLE_FORM_LIVE = "0";
   assert.equal(googleFormLive(), false);
@@ -122,7 +249,7 @@ test("google form payload uses the verified entry ids and stays mocked in tests"
     email: "crew@example.com",
     phone: "2175550100",
     fulfillment: "Delivery (LTL Freight or Full Truckload)",
-    jobAddress: "100 Main St, Glenarm, IL 62536",
+    jobAddress: "100 Main St, Springfield, IL 62701",
     primaryMaterial: "2.8 lb Roofing Foam",
     primaryQuantity: "2 sets",
     secondaryMaterial: "GreenSil 100 Silicone (5 gal pail)",
@@ -135,5 +262,5 @@ test("google form payload uses the verified entry ids and stays mocked in tests"
   assert.equal(body.get("entry.1184543220"), "Test Contractor");
   assert.equal(body.get("entry.556536520"), "2.8 lb Roofing Foam");
   assert.equal(body.get("entry.1853193105"), "Delivery (LTL Freight or Full Truckload)");
-  assert.equal(body.get("entry.902374729"), "100 Main St, Glenarm, IL 62536");
+  assert.equal(body.get("entry.902374729"), "100 Main St, Springfield, IL 62701");
 });

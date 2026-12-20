@@ -1,22 +1,62 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { FULFILLMENT, WARRANTY_SPECS, type CalculatorId } from "@/lib/calc";
-import { US_STATES } from "@/lib/normalize";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_FLAT_ROOF_PITCH, DEFAULT_POLE_BARN_PITCH, FULFILLMENT, WARRANTY_SPECS, pitchLabel, type CalculatorId } from "@/lib/calc";
+import { runCalculator } from "@/lib/validate";
+
+type Account = {
+  id: string;
+  fullName: string;
+  companyName: string;
+  email: string;
+  phone: string;
+  proPlan?: string;
+  proStatus?: string;
+};
 
 type ContactMemory = {
   fullName: string;
   companyName: string;
   email: string;
   phone: string;
+  jobSiteAddress: string;
   fulfillment: string;
 };
+
+const PRO_PLANS = {
+  monthly: {
+    id: "monthly" as const,
+    label: "Monthly ($29/mo)",
+    price: "$29 / month",
+    subscribe: "Subscribe Monthly — $29/mo",
+    pay: "Complete Payment ($29.00)",
+    href: "https://connect.intuit.com/portal/app/CommerceNetwork/view/scs-v1-d1e7e3f357f84305b1fc37bb5bc55ab54dd75257caba40d0af77156ca368115d44db230d9aef4f03ba3e0793821a00a1-0?locale=EN_US",
+  },
+  annual: {
+    id: "annual" as const,
+    label: "Annual ($299/yr — Save $49)",
+    price: "$299 / year",
+    subscribe: "Subscribe Annual — $299/yr",
+    pay: "Complete Payment ($299.00)",
+    href: "https://connect.intuit.com/portal/app/CommerceNetwork/view/scs-v1-47829945f58d48c58cd91d85cf7a179339ace61026c04c0f9150d586f6c73e40a301b88fb95f493ca6072256c8701503-0?locale=EN_US",
+  },
+};
+
+const SOCIAL_LINKS = [
+  { label: "YouTube", href: "https://www.youtube.com/@TheLegacyBusinessGroup?sub_confirmation=1" },
+  { label: "TikTok", href: "https://www.tiktok.com/@thelegacybusinessgroup" },
+  { label: "Facebook", href: "https://www.facebook.com/104248918628198" },
+  { label: "TheSprayFoamSupplier.com", href: "https://thesprayfoamsupplier.com" },
+  { label: "Contractor Video Marketing", href: "https://legacycontentcreators.com/spray-foam-roofing" },
+] as const;
 
 type CalcResponse = {
   ok?: boolean;
   paywalled?: boolean;
   error?: string;
+  warning?: string;
   label?: string;
+  remaining?: number;
   useNumber?: number;
   confirmation?: string;
   jobAddress?: string;
@@ -32,23 +72,31 @@ const TABS: { id: CalculatorId; label: string; short: string }[] = [
   { id: "wallsAttic", label: "Walls & Attic", short: "Walls" },
 ];
 
+const EMPTY_CONTACT: ContactMemory = {
+  fullName: "",
+  companyName: "",
+  email: "",
+  phone: "",
+  jobSiteAddress: "",
+  fulfillment: FULFILLMENT.delivery,
+};
+
 function loadContact(): ContactMemory {
-  if (typeof window === "undefined") {
-    return { fullName: "", companyName: "", email: "", phone: "", fulfillment: FULFILLMENT.delivery };
-  }
+  if (typeof window === "undefined") return EMPTY_CONTACT;
   try {
     const raw = localStorage.getItem(CONTACT_KEY);
-    if (!raw) return { fullName: "", companyName: "", email: "", phone: "", fulfillment: FULFILLMENT.delivery };
+    if (!raw) return EMPTY_CONTACT;
     const parsed = JSON.parse(raw) as ContactMemory;
     return {
       fullName: parsed.fullName || "",
       companyName: parsed.companyName || "",
       email: parsed.email || "",
       phone: parsed.phone || "",
+      jobSiteAddress: parsed.jobSiteAddress || "",
       fulfillment: parsed.fulfillment === FULFILLMENT.pickup ? FULFILLMENT.pickup : FULFILLMENT.delivery,
     };
   } catch {
-    return { fullName: "", companyName: "", email: "", phone: "", fulfillment: FULFILLMENT.delivery };
+    return EMPTY_CONTACT;
   }
 }
 
@@ -56,19 +104,53 @@ function num(value: string): number {
   return Number(value);
 }
 
+function contactError(contact: ContactMemory): string | null {
+  if (contact.jobSiteAddress.trim().length < 8) return "Enter the job site address.";
+  return null;
+}
+
+function FollowConnect() {
+  return (
+    <section className="follow" aria-label="Follow and Connect">
+      <h2>Follow & Connect</h2>
+      <div className="follow-links">
+        {SOCIAL_LINKS.map((item) => (
+          <a key={item.href} className="follow-link" href={item.href} target="_blank" rel="noopener noreferrer">
+            {item.label}
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function CalculatorApp() {
   const [tab, setTab] = useState<CalculatorId>("poleBarn");
   const [error, setError] = useState("");
-  const [gateOpen, setGateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [usageLabel, setUsageLabel] = useState("Free Calculation 1 of 5");
+  const [usageLabel, setUsageLabel] = useState("5 of 5 Free Uses Left");
   const [paywalled, setPaywalled] = useState(false);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [proOpen, setProOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [proPlan, setProPlan] = useState<"monthly" | "annual">("annual");
+  const [paymentReady, setPaymentReady] = useState(false);
+  const [justSignedUp, setJustSignedUp] = useState(false);
+  const [proPaused, setProPaused] = useState(false);
+  const [proActive, setProActive] = useState(false);
   const [response, setResponse] = useState<CalcResponse | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const contactRef = useRef<HTMLElement | null>(null);
+  const measureRef = useRef<HTMLElement | null>(null);
 
   const [lengthFt, setLengthFt] = useState("");
   const [widthFt, setWidthFt] = useState("");
   const [wallHeightFt, setWallHeightFt] = useState("");
-  const [pitch, setPitch] = useState<"low" | "steep">("low");
+  const [pitch, setPitch] = useState(DEFAULT_POLE_BARN_PITCH);
   const [coverage, setCoverage] = useState<"wallsRoof" | "walls" | "roof">("wallsRoof");
   const [foam, setFoam] = useState<"openCell" | "closedCell">("closedCell");
   const [thicknessChoice, setThicknessChoice] = useState("2");
@@ -79,6 +161,7 @@ export function CalculatorApp() {
   const [wastePct, setWastePct] = useState("10");
 
   const [roofSqFt, setRoofSqFt] = useState("");
+  const [roofPitch, setRoofPitch] = useState(DEFAULT_FLAT_ROOF_PITCH);
   const [density, setDensity] = useState<"2.8" | "3.0">("2.8");
   const [roofThicknessIn, setRoofThicknessIn] = useState("1.5");
   const [coating, setCoating] = useState<"silicone" | "acrylic" | "polyurea">("silicone");
@@ -89,6 +172,7 @@ export function CalculatorApp() {
   const [warranty, setWarranty] = useState<"10" | "15" | "20">("10");
   const [warrantyCoating, setWarrantyCoating] = useState<"silicone" | "acrylic">("silicone");
   const [warrantySqFt, setWarrantySqFt] = useState("");
+  const [warrantyPitch, setWarrantyPitch] = useState(DEFAULT_FLAT_ROOF_PITCH);
   const [warrantyDensity, setWarrantyDensity] = useState<"2.8" | "3.0">("2.8");
   const [warrantyPrimer, setWarrantyPrimer] = useState(false);
   const [warrantyPrimerKind, setWarrantyPrimerKind] = useState<"gp" | "metal">("gp");
@@ -100,17 +184,7 @@ export function CalculatorApp() {
   const [atticThickness, setAtticThickness] = useState("3.5");
   const [atticWaste, setAtticWaste] = useState("10");
 
-  const [contact, setContact] = useState<ContactMemory>({
-    fullName: "",
-    companyName: "",
-    email: "",
-    phone: "",
-    fulfillment: FULFILLMENT.delivery,
-  });
-  const [street, setStreet] = useState("");
-  const [city, setCity] = useState("");
-  const [state, setState] = useState("IL");
-  const [zip, setZip] = useState("");
+  const [contact, setContact] = useState<ContactMemory>(EMPTY_CONTACT);
   const [website, setWebsite] = useState("");
   const [proNote, setProNote] = useState("");
   const [proMessage, setProMessage] = useState("");
@@ -119,11 +193,47 @@ export function CalculatorApp() {
 
   useEffect(() => {
     const remembered = loadContact();
-    setContact(remembered);
-    if (remembered.email && remembered.phone) {
-      void refreshUsage(remembered.email, remembered.phone);
-    }
+    setContact((current) => ({ ...current, jobSiteAddress: remembered.jobSiteAddress, fulfillment: remembered.fulfillment }));
+    void refreshSession();
   }, []);
+
+  async function refreshSession() {
+    try {
+      const res = await fetch("/api/auth/me");
+      const data = (await res.json()) as {
+        user?: Account | null;
+        remaining?: number;
+        paywalled?: boolean;
+        label?: string;
+        proActive?: boolean;
+        proStatus?: string;
+      };
+      if (data.user) {
+        setAccount(data.user);
+        setContact((current) => ({
+          ...current,
+          fullName: data.user?.fullName || "",
+          companyName: data.user?.companyName || "",
+          email: data.user?.email || "",
+          phone: data.user?.phone || "",
+        }));
+        if (data.label) setUsageLabel(data.label);
+        setPaywalled(Boolean(data.paywalled));
+        setProActive(Boolean(data.proActive));
+        setProPaused(data.proStatus === "paused");
+      } else {
+        setAccount(null);
+        setProPaused(false);
+        setProActive(false);
+      }
+    } catch {
+      setAccount(null);
+      setProPaused(false);
+      setProActive(false);
+    } finally {
+      setAuthReady(true);
+    }
+  }
 
   const inputs = useMemo(() => {
     if (tab === "poleBarn") {
@@ -143,6 +253,7 @@ export function CalculatorApp() {
     if (tab === "roofing") {
       return {
         roofSqFt: num(roofSqFt),
+        pitch: roofPitch,
         density,
         thicknessIn: num(roofThicknessIn),
         coating,
@@ -156,6 +267,7 @@ export function CalculatorApp() {
       return {
         warranty,
         roofSqFt: num(warrantySqFt),
+        pitch: warrantyPitch,
         coating: warrantyCoating,
         density: warrantyDensity,
         primerNeeded: warrantyPrimer,
@@ -172,53 +284,119 @@ export function CalculatorApp() {
     };
   }, [
     tab, lengthFt, widthFt, wallHeightFt, pitch, coverage, foam, thicknessChoice, customThickness,
-    split, wallThickness, roofThickness, wastePct, roofSqFt, density, roofThicknessIn, coating,
-    coatingMils, primerNeeded, primer, warranty, warrantySqFt, warrantyCoating, warrantyDensity,
+    split, wallThickness, roofThickness, wastePct, roofSqFt, roofPitch, density, roofThicknessIn, coating,
+    coatingMils, primerNeeded, primer, warranty, warrantySqFt, warrantyPitch, warrantyCoating, warrantyDensity,
     warrantyPrimer, warrantyPrimerKind, warrantyWaste, wallSqFt, atticSqFt, atticFoam, atticThickness, atticWaste,
   ]);
 
-  function openGate() {
-    setError("");
-    setResponse(null);
-    const missing = Object.values(inputs).some((value) => typeof value === "number" && !Number.isFinite(value));
-    if (missing) {
-      setError("Enter the measurements before calculating.");
-      return;
-    }
-    const remembered = loadContact();
-    setContact(remembered);
-    setStreet("");
-    setCity("");
-    setState("IL");
-    setZip("");
-    setGateOpen(true);
-    if (remembered.email && remembered.phone) {
-      void refreshUsage(remembered.email, remembered.phone);
-    }
+  const preview = useMemo(() => {
+    const calculated = runCalculator(tab, inputs);
+    return "error" in calculated ? null : calculated.result;
+  }, [tab, inputs]);
+  function scrollTo(node: HTMLElement | null) {
+    node?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  async function refreshUsage(email: string, phone: string) {
+  function switchTab(next: CalculatorId) {
+    setTab(next);
+    setResponse(null);
+    setError("");
+    setPaywalled(false);
+  }
+
+  async function submitAuth(event: FormEvent) {
+    event.preventDefault();
+    setAuthError("");
+    setBusy(true);
     try {
-      const res = await fetch("/api/usage", {
+      const res = await fetch(authMode === "signup" ? "/api/auth/signup" : "/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, phone }),
+        body: JSON.stringify({
+          fullName: contact.fullName,
+          companyName: contact.companyName,
+          email: contact.email,
+          phone: contact.phone,
+          password,
+        }),
       });
-      const data = (await res.json()) as { label?: string; paywalled?: boolean };
-      if (data.label) setUsageLabel(data.label);
-      if (data.paywalled) {
-        setPaywalled(true);
-        setGateOpen(false);
+      const data = (await res.json()) as { error?: string; user?: Account };
+      if (!res.ok || !data.user) {
+        setAuthError(data.error || "Could not sign in.");
+        return;
       }
+      setPassword("");
+      setJustSignedUp(authMode === "signup");
+      await refreshSession();
     } catch {
-      // Usage check is informational; the calculate call still enforces the limit.
+      setAuthError("Network problem. Call (877) 362-6552.");
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function submitCalculation(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    localStorage.removeItem(CONTACT_KEY);
+    setContact(EMPTY_CONTACT);
+    setAccount(null);
+    setPaywalled(false);
+    setProOpen(false);
+    setShowcaseOpen(false);
+    setPaymentReady(false);
+    setProPaused(false);
+    setProActive(false);
+    setResponse(null);
+    setUsageLabel("5 of 5 Free Uses Left");
+  }
+
+  function openSubscribe(plan: "monthly" | "annual") {
+    setProPlan(plan);
+    setPaymentReady(false);
+    setShowcaseOpen(false);
+    setProOpen(true);
+  }
+
+  function localResult(jobAddress: string, warning?: string): CalcResponse | null {
+    const calculated = runCalculator(tab, inputs);
+    if ("error" in calculated) return null;
+    return {
+      ok: true,
+      result: calculated.result as unknown as Record<string, unknown>,
+      jobAddress,
+      warning,
+      confirmation: "Materials Needed for the Job",
+      label: usageLabel,
+    };
+  }
+
+  async function submitCalculation(event?: FormEvent) {
+    event?.preventDefault();
     setError("");
+
+    const calculated = runCalculator(tab, inputs);
+    if ("error" in calculated) {
+      setError(calculated.error);
+      scrollTo(measureRef.current);
+      return;
+    }
+
+    if (!account) {
+      setError("Create a free account or sign in before calculating.");
+      return;
+    }
+    if (paywalled && !proActive) {
+      setProOpen(true);
+      return;
+    }
+    const missingContact = contactError(contact);
+    if (missingContact) {
+      setError(`${missingContact} Then tap Calculate Materials to send the takeoff.`);
+      contactRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    setBusy(true);
     try {
       const res = await fetch("/api/calculate", {
         method: "POST",
@@ -228,42 +406,45 @@ export function CalculatorApp() {
           calculator: tab,
           inputs,
           ...contact,
-          street,
-          city,
-          state,
-          zip,
+          jobSiteAddress: contact.jobSiteAddress,
           website,
         }),
       });
       const data = (await res.json()) as CalcResponse;
       if (res.status === 402 || data.paywalled) {
         setPaywalled(true);
-        setGateOpen(false);
-        setUsageLabel("Free calculations used");
+        setUsageLabel("0 of 5 Free Uses Left");
+        setProOpen(true);
+        setResponse(localResult(contact.jobSiteAddress, "Free calculations are used. Materials are still shown below."));
+        window.setTimeout(() => scrollTo(resultRef.current), 50);
         return;
       }
       if (!res.ok || !data.result) {
+        const fallback = localResult(
+          contact.jobSiteAddress,
+          data.error || "Could not save this takeoff. Materials are still shown below.",
+        );
+        setResponse(fallback);
         setError(data.error || "Could not calculate. Check the job details and try again.");
+        window.setTimeout(() => scrollTo(resultRef.current), 50);
         return;
       }
-      localStorage.setItem(
-        CONTACT_KEY,
-        JSON.stringify({
-          fullName: contact.fullName,
-          companyName: contact.companyName,
-          email: contact.email,
-          phone: contact.phone,
-          fulfillment: contact.fulfillment,
-        }),
-      );
-      setUsageLabel(data.label || usageLabel);
+      localStorage.setItem(CONTACT_KEY, JSON.stringify({ ...contact, jobSiteAddress: contact.jobSiteAddress }));
+      if (typeof data.remaining === "number") {
+        setUsageLabel(`${data.remaining} of 5 Free Uses Left`);
+      } else {
+        setUsageLabel(data.label || usageLabel);
+      }
       setResponse(data);
-      setGateOpen(false);
-      window.setTimeout(() => {
-        document.getElementById("calc-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 50);
+      window.setTimeout(() => scrollTo(resultRef.current), 50);
     } catch {
-      setError("Network problem. Try again or call (877) 362-6552.");
+      const fallback = localResult(
+        contact.jobSiteAddress,
+        "Network problem. Materials are still shown below. Call (877) 362-6552 if you need a quote.",
+      );
+      setResponse(fallback);
+      setError("Network problem. Materials are still shown below. Call (877) 362-6552.");
+      window.setTimeout(() => scrollTo(resultRef.current), 50);
     } finally {
       setBusy(false);
     }
@@ -274,11 +455,10 @@ export function CalculatorApp() {
     setBusy(true);
     setProMessage("");
     try {
-      const remembered = contact.email ? contact : loadContact();
       const res = await fetch("/api/pro-request", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...remembered, note: proNote, website }),
+        body: JSON.stringify({ note: proNote, website, plan: proPlan }),
       });
       const data = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
@@ -286,6 +466,7 @@ export function CalculatorApp() {
         return;
       }
       setProMessage(data.message || "Pro request saved.");
+      setPaymentReady(true);
     } catch {
       setProMessage("Network problem. Call (877) 362-6552.");
     } finally {
@@ -294,6 +475,15 @@ export function CalculatorApp() {
   }
 
   const warrantySpec = WARRANTY_SPECS[warranty];
+  const shownResult = response?.result
+    ? response
+    : preview
+      ? ({
+          result: preview as unknown as Record<string, unknown>,
+          confirmation: "Materials Needed for the Job",
+          label: "Updates as you enter measurements. Tap Calculate Materials to send this takeoff for a quote.",
+        } satisfies CalcResponse)
+      : null;
 
   return (
     <div className="app">
@@ -304,14 +494,19 @@ export function CalculatorApp() {
         <div className="brand-copy">
           <p>TheSprayFoamSupplier.com · Authorized UltraTite® Distributor · Contractor Calculator</p>
         </div>
+        <div className="account-bar">
+          <span className="free-badge">FREE VERSION</span>
+          <div className="pro-actions">
+            <button className="subscribe" type="button" onClick={() => setProOpen(true)}>Subscribe to Pro ($29/mo)</button>
+            <button className="showcase-btn" type="button" onClick={() => setShowcaseOpen(true)}>See What You Get in Pro</button>
+          </div>
+          {account ? <span className="usage">{proActive ? "Pro access active" : usageLabel}</span> : null}
+          {account ? <button className="signout" type="button" onClick={() => void signOut()}>Sign Out</button> : null}
+        </div>
         <div className="phones">
           <a className="phone" href="tel:+18773626552">
             <span>Call</span>
             (877) 362-6552
-          </a>
-          <a className="phone" href="tel:+12175538661">
-            <span>Direct to Dan</span>
-            217-553-8661
           </a>
         </div>
       </header>
@@ -319,22 +514,60 @@ export function CalculatorApp() {
       <section className="hero">
         <h1>Job-site material calculator</h1>
         <p>
-          Get square feet, board feet, sets, drums, and pails. No material prices are shown here.
-          Each free calculation sends the takeoff to Dan for a quote with shipping and tax.
+          Enter the job measurements to see the materials needed. No material prices are shown here.
+          {account
+            ? " Your account details are already saved. Enter the job site address, then tap Calculate Materials to send the takeoff to The Spray Foam Supplier."
+            : " Create a free contractor account or sign in before using the calculators."}
         </p>
-        <div className="usage">{usageLabel}</div>
+        {account ? <div className="usage">{usageLabel}</div> : null}
       </section>
 
+      <FollowConnect />
+
+      {proPaused ? (
+        <section className="note pro-paused" role="status">
+          <p>Pro subscription paused — renew via QuickBooks to restore Pro access</p>
+          <div className="pro-actions">
+            <a className="subscribe pay-button" href={PRO_PLANS.monthly.href} target="_blank" rel="noopener noreferrer">Subscribe Monthly — $29/mo</a>
+            <a className="subscribe pay-button" href={PRO_PLANS.annual.href} target="_blank" rel="noopener noreferrer">Subscribe Annual — $299/yr</a>
+          </div>
+        </section>
+      ) : null}
+
+      {!authReady ? <p className="note">Loading your contractor account…</p> : null}
+
+      {authReady && !account ? (
+        <section className="card auth-card">
+          <h2>{authMode === "signup" ? "Create Free Account" : "Sign In"}</h2>
+          <p className="lede">A free contractor account is required before using the calculators. The 5 free calculations stay with this account.</p>
+          <div className="choices">
+            <button type="button" className={authMode === "signup" ? "choice active" : "choice"} onClick={() => setAuthMode("signup")}>Create Free Account</button>
+            <button type="button" className={authMode === "signin" ? "choice active" : "choice"} onClick={() => setAuthMode("signin")}>Sign In</button>
+          </div>
+          <form className="grid" onSubmit={submitAuth} style={{ marginTop: 12 }}>
+            {authMode === "signup" ? (
+              <>
+                <label className="field"><span>Full Name</span><input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} autoComplete="name" /></label>
+                <label className="field"><span>Company Name</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
+                <label className="field"><span>Phone Number</span><input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} autoComplete="tel" inputMode="tel" /></label>
+              </>
+            ) : null}
+            <label className="field"><span>Email Address</span><input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} autoComplete="email" /></label>
+            <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={authMode === "signup" ? "new-password" : "current-password"} /></label>
+            {authError ? <p className="error" role="alert">{authError}</p> : null}
+            <button className="primary" disabled={busy} type="submit">{busy ? "Please wait…" : authMode === "signup" ? "Create Free Account" : "Sign In"}</button>
+          </form>
+        </section>
+      ) : null}
+
+      {account ? (
+        <>
       <nav className="tabs" aria-label="Calculators">
         {TABS.map((item) => (
           <button
             key={item.id}
             className={tab === item.id ? "tab active" : "tab"}
-            onClick={() => {
-              setTab(item.id);
-              setResponse(null);
-              setError("");
-            }}
+            onClick={() => switchTab(item.id)}
             type="button"
           >
             {item.label}
@@ -342,65 +575,19 @@ export function CalculatorApp() {
         ))}
       </nav>
 
-      {paywalled ? (
-        <section className="paywall">
-          <h2>Spray Foam Supplier Pro — $29/month</h2>
-          <p className="price">Unlimited job-site calculations</p>
-          <ul>
-            <li>Unlimited calculations</li>
-            <li>Saved job history</li>
-            <li>Branded customer bid PDFs</li>
-            <li>Priority material quotes</li>
-          </ul>
-          <form className="grid" onSubmit={requestPro}>
-            <label className="field">
-              <span>Full Name</span>
-              <input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Phone Number</span>
-              <input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Email Address</span>
-              <input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Company Name (optional)</span>
-              <input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} />
-            </label>
-            <label className="field">
-              <span>Note (optional)</span>
-              <textarea value={proNote} onChange={(e) => setProNote(e.target.value)} />
-            </label>
-            <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
-            <button className="primary" disabled={busy} type="submit">Request Pro Access</button>
-          </form>
-          {proMessage ? <p className="note" style={{ marginTop: 12 }}>{proMessage}</p> : null}
-          <p style={{ marginTop: 12 }}>
-            <a className="phone" href="tel:+18773626552"><span>Call</span>(877) 362-6552</a>
-          </p>
-        </section>
-      ) : (
-        <section className="card">
+        <section className="card" ref={measureRef} id="measurements">
           {tab === "poleBarn" ? (
             <>
               <h2>Pole Barn Foam Calculator</h2>
-              <p className="lede">Wall sq ft uses the full perimeter. Roof deck adds 2 ft of width for overhangs.</p>
+              <p className="lede">Wall sq ft uses the full perimeter. Roof deck adds 2 ft of width for overhangs, then multiplies by the roof pitch slope factor.</p>
               <div className="grid">
                 <div className="two">
                   <label className="field"><span>Length (ft)</span><input inputMode="decimal" value={lengthFt} onChange={(e) => setLengthFt(e.target.value)} /></label>
                   <label className="field"><span>Width (ft)</span><input inputMode="decimal" value={widthFt} onChange={(e) => setWidthFt(e.target.value)} /></label>
                 </div>
                 <label className="field"><span>Exterior Wall Height (ft)</span><input inputMode="decimal" value={wallHeightFt} onChange={(e) => setWallHeightFt(e.target.value)} /></label>
-                <div>
-                  <label className="field"><span>Roof Pitch</span></label>
-                  <div className="choices">
-                    <button type="button" className={pitch === "low" ? "choice active" : "choice"} onClick={() => setPitch("low")}>4/12 or less</button>
-                    <button type="button" className={pitch === "steep" ? "choice active" : "choice"} onClick={() => setPitch("steep")}>Steeper than 4/12</button>
-                  </div>
-                </div>
-                {pitch === "steep" ? <p className="note">Steeper than 4/12 needs a custom roof check before the roof deck quantity is final.</p> : null}
+                <PitchSelect value={pitch} onChange={setPitch} />
+                <p className="note">Roof deck sq ft = (width + 2 ft overhangs) × length × {pitchLabel(pitch)} slope factor.</p>
                 <div>
                   <label className="field"><span>Coverage</span></label>
                   <div className="choices">
@@ -452,9 +639,10 @@ export function CalculatorApp() {
           {tab === "roofing" ? (
             <>
               <h2>SPF Roofing & Coating Takeoff</h2>
-              <p className="lede">Foam sets use 3,200 board feet per set. Coating gallons are planning estimates.</p>
+              <p className="lede">Enter the horizontal roof footprint. Pitch multiplies that area by the Calculator.net slope factor. Foam sets use 3,200 board feet per set.</p>
               <div className="grid">
-                <label className="field"><span>Roof area (sq ft)</span><input inputMode="decimal" value={roofSqFt} onChange={(e) => setRoofSqFt(e.target.value)} /></label>
+                <label className="field"><span>Roof footprint (sq ft)</span><input inputMode="decimal" value={roofSqFt} onChange={(e) => setRoofSqFt(e.target.value)} /></label>
+                <PitchSelect value={roofPitch} onChange={setRoofPitch} />
                 <div className="choices">
                   <button type="button" className={density === "2.8" ? "choice active" : "choice"} onClick={() => setDensity("2.8")}>2.8 lb Roofing Foam</button>
                   <button type="button" className={density === "3.0" ? "choice active" : "choice"} onClick={() => setDensity("3.0")}>3.0 lb Roofing Foam</button>
@@ -499,7 +687,8 @@ export function CalculatorApp() {
                 <p className="note">
                   {warrantySpec.label}: {warrantySpec.foamInches}&quot; roofing foam + {warrantySpec.coatingMils} mils {warrantyCoating === "silicone" ? "silicone" : "acrylic"}.
                 </p>
-                <label className="field"><span>Roof area (sq ft)</span><input inputMode="decimal" value={warrantySqFt} onChange={(e) => setWarrantySqFt(e.target.value)} /></label>
+                <label className="field"><span>Roof footprint (sq ft)</span><input inputMode="decimal" value={warrantySqFt} onChange={(e) => setWarrantySqFt(e.target.value)} /></label>
+                <PitchSelect value={warrantyPitch} onChange={setWarrantyPitch} />
                 <div className="choices">
                   <button type="button" className={warrantyCoating === "silicone" ? "choice active" : "choice"} onClick={() => setWarrantyCoating("silicone")}>Silicone</button>
                   <button type="button" className={warrantyCoating === "acrylic" ? "choice active" : "choice"} onClick={() => setWarrantyCoating("acrylic")}>Acrylic</button>
@@ -541,73 +730,188 @@ export function CalculatorApp() {
               </div>
             </>
           ) : null}
-
-          {error && !gateOpen ? <p className="error" style={{ marginTop: 12 }}>{error}</p> : null}
-          <button className="primary" style={{ marginTop: 14 }} type="button" onClick={openGate}>Calculate Materials</button>
         </section>
-      )}
 
-      {response?.result ? <ResultCard response={response} /> : null}
+      {shownResult?.result ? (
+        <div ref={resultRef}>
+          <ResultCard response={shownResult} />
+          <button className="showcase-banner" type="button" onClick={() => setShowcaseOpen(true)}>
+            See What You Get in Pro
+          </button>
+        </div>
+      ) : null}
+
+      {!paywalled ? (
+        <section className="card contact-card" ref={contactRef} id="contact-fields">
+          <h2>Job site</h2>
+          <p className="lede">Signed in as {account.fullName}. Enter the job site address for this takeoff.</p>
+          <form className="grid" onSubmit={submitCalculation}>
+            <label className="field"><span>Job Site Address</span><input value={contact.jobSiteAddress} onChange={(e) => setContact({ ...contact, jobSiteAddress: e.target.value })} autoComplete="street-address" /></label>
+            <div className="choices stack">
+              <button type="button" className={contact.fulfillment === FULFILLMENT.delivery ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.delivery })}>Delivery (LTL Freight or Full Truckload)</button>
+              <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>{FULFILLMENT.pickup}</button>
+            </div>
+            <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
+            <p className="fine">Submitting sends your saved account details and this material takeoff to The Spray Foam Supplier so they can prepare a quote with shipping and tax.</p>
+            <button className="primary" disabled={busy} type="submit">{busy ? "Calculating…" : "Calculate Materials"}</button>
+          </form>
+        </section>
+      ) : null}
+
+      {!paywalled ? (
+        <div className="calc-bar">
+          {error ? <p className="error" role="alert">{error}</p> : null}
+          {preview ? (
+            <button className="materials-jump" type="button" onClick={() => scrollTo(resultRef.current)}>
+              Materials needed: {preview.primaryQuantity.replace(/\b1 sets\b/, "1 set")} · {preview.boardFeet} board feet
+            </button>
+          ) : (
+            <p className="fine">Enter measurements to see materials needed.</p>
+          )}
+          <button className="primary" disabled={busy} type="button" onClick={() => void submitCalculation()}>
+            {busy ? "Calculating…" : "Calculate Materials"}
+          </button>
+        </div>
+      ) : null}
+        </>
+      ) : null}
+
+      {justSignedUp && account ? <FollowConnect /> : null}
 
       <footer className="footer">
-        <p>The Spray Foam Supplier · TheSprayFoamSupplier.com · Call (877) 362-6552 · Direct to Dan: 217-553-8661</p>
-        <p>Warehouse pickup: 136 Judd, Glenarm, IL. Quantities are planning takeoffs. Dan confirms the material quote, shipping, and tax.</p>
+        <FollowConnect />
+        <p>The Spray Foam Supplier · TheSprayFoamSupplier.com · Call (877) 362-6552</p>
+        <p>Pickup available in Illinois and Texas — LTL loads shipped daily. Quantities are planning takeoffs. The Spray Foam Supplier will confirm the material quote, shipping, and tax.</p>
       </footer>
 
-      <nav className="dock" aria-label="Calculator tabs">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            className={tab === item.id ? "active" : ""}
-            type="button"
-            onClick={() => {
-              setTab(item.id);
-              setResponse(null);
-              setError("");
-              setPaywalled(false);
-            }}
-          >
-            {item.short}
-          </button>
-        ))}
-      </nav>
+      {account ? (
+        <nav className="dock" aria-label="Calculator tabs">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              className={tab === item.id ? "active" : ""}
+              type="button"
+              onClick={() => switchTab(item.id)}
+            >
+              {item.short}
+            </button>
+          ))}
+        </nav>
+      ) : null}
 
-      {gateOpen ? (
+      {showcaseOpen ? (
         <div className="gate-backdrop">
-          <form className="gate" onSubmit={submitCalculation}>
-            <h2>Send this takeoff for a quote</h2>
-            <p className="lede">Enter the job details to reveal the material list. {usageLabel}.</p>
-            <div className="grid">
-              <label className="field"><span>Full Name</span><input value={contact.fullName} onChange={(e) => setContact({ ...contact, fullName: e.target.value })} required autoComplete="name" /></label>
-              <label className="field"><span>Phone Number</span><input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} required autoComplete="tel" inputMode="tel" /></label>
-              <label className="field"><span>Email Address</span><input type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} required autoComplete="email" /></label>
-              <label className="field"><span>Company Name (optional)</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
-              <label className="field"><span>Job Site Street</span><input value={street} onChange={(e) => setStreet(e.target.value)} required autoComplete="street-address" /></label>
-              <div className="two">
-                <label className="field"><span>City</span><input value={city} onChange={(e) => setCity(e.target.value)} required /></label>
-                <label className="field"><span>State</span>
-                  <select value={state} onChange={(e) => setState(e.target.value)}>
-                    {US_STATES.map((item) => <option key={item} value={item}>{item}</option>)}
-                  </select>
-                </label>
-              </div>
-              <label className="field"><span>ZIP</span><input value={zip} onChange={(e) => setZip(e.target.value)} required inputMode="numeric" /></label>
-              <div className="choices stack">
-                <button type="button" className={contact.fulfillment === FULFILLMENT.delivery ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.delivery })}>Delivery (LTL Freight or Full Truckload)</button>
-                <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>Warehouse Pickup — 136 Judd, Glenarm, IL</button>
-              </div>
-              <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
-              <p className="fine">Submitting sends your contact details and this material takeoff to The Spray Foam Supplier so Dan can prepare a quote with shipping and tax. Job site address is required for each new calculation.</p>
-              {error ? <p className="error">{error}</p> : null}
-              <div className="actions">
-                <button className="primary" disabled={busy} type="submit">{busy ? "Calculating…" : "Reveal Material List"}</button>
-                <button className="secondary" type="button" onClick={() => setGateOpen(false)}>Back</button>
-              </div>
+          <section className="gate showcase" aria-labelledby="pro-showcase-title">
+            <h2 id="pro-showcase-title">What You Get in Pro</h2>
+            <p className="lede">Built for contractors who need faster takeoffs and customer-ready quotes from the job site.</p>
+            <div className="showcase-grid">
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">PDF</span>
+                <h3>Full House & Commercial Plan Uploads</h3>
+                <p>Upload full blueprint PDFs or plan images for whole-house and commercial takeoffs. Automatic wall, ceiling, and roof area extraction into an editable material takeoff.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">−</span>
+                <h3>Pole Barn Window & Door Deductions</h3>
+                <p>Quickly subtract overhead doors, walk doors, and windows from wall measurements so your material counts stay spot-on.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">QT</span>
+                <h3>Job-Site Client-Ready Retail Quotes</h3>
+                <p>Enter your own private retail install pricing for board foot, sq ft, prep, coatings, and tax, then generate a clean customer-ready quote right from the job site.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">LG</span>
+                <h3>Your Company Logo + Logo Design Service</h3>
+                <p>Upload your own company logo onto every client quote.</p>
+                <a className="showcase-link" href="https://legacycontentcreators.com" target="_blank" rel="noopener noreferrer">
+                  Need a Logo? Let Legacy Content Creators Design One
+                </a>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">PH</span>
+                <h3>Job-Site Photos on Quotes</h3>
+                <p>Snap or upload photos from your phone and embed them directly onto your customer&apos;s branded quote.</p>
+              </article>
+              <article className="showcase-card">
+                <span className="showcase-icon" aria-hidden="true">∞</span>
+                <h3>Unlimited Calculations & Faster Field Measuring</h3>
+                <p>Unlimited projects with no 5-calculation limit, plus voice-to-dimensions and scan import support. Live iPhone Pro LiDAR scanning is on the Pro mobile roadmap.</p>
+              </article>
             </div>
-          </form>
+            <div className="plan-grid">
+              <article className="plan-card">
+                <h3>Monthly Plan — $29 / month</h3>
+                <button className="subscribe" type="button" onClick={() => openSubscribe("monthly")}>Subscribe Monthly — $29/mo</button>
+                <a className="pay-link" href={PRO_PLANS.monthly.href} target="_blank" rel="noopener noreferrer">Pay Monthly now</a>
+              </article>
+              <article className="plan-card featured">
+                <span className="best-value">Best Value · Save $49</span>
+                <h3>Annual Plan — $299 / year</h3>
+                <button className="subscribe" type="button" onClick={() => openSubscribe("annual")}>Subscribe Annual — $299/yr</button>
+                <a className="pay-link" href={PRO_PLANS.annual.href} target="_blank" rel="noopener noreferrer">Pay Annual now</a>
+              </article>
+            </div>
+            <div className="showcase-cta">
+              <button className="primary" type="button" onClick={() => openSubscribe(proPlan)}>
+                Subscribe to Pro / Request Pro Access
+              </button>
+              <button className="secondary" type="button" onClick={() => setShowcaseOpen(false)}>Close</button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {proOpen ? (
+        <div className="gate-backdrop">
+          <section className="gate">
+            <h2>Subscribe to Pro</h2>
+            <p className="lede">Unlimited job-site calculations. Your account details are filled in below.</p>
+            <div className="choices">
+              <button type="button" className={proPlan === "monthly" ? "choice active" : "choice"} onClick={() => setProPlan("monthly")}>Monthly ($29/mo)</button>
+              <button type="button" className={proPlan === "annual" ? "choice active" : "choice"} onClick={() => setProPlan("annual")}>Annual ($299/yr — Save $49)</button>
+            </div>
+            <form className="grid" onSubmit={requestPro} style={{ marginTop: 12 }}>
+              <label className="field"><span>Full Name</span><input value={account?.fullName || contact.fullName} readOnly /></label>
+              <label className="field"><span>Company Name</span><input value={account?.companyName || contact.companyName} readOnly /></label>
+              <label className="field"><span>Phone Number</span><input value={account?.phone || contact.phone} readOnly /></label>
+              <label className="field"><span>Email Address</span><input value={account?.email || contact.email} readOnly /></label>
+              <label className="field"><span>Note (optional)</span><textarea value={proNote} onChange={(e) => setProNote(e.target.value)} /></label>
+              <button className="primary" disabled={busy || !account} type="submit">{account ? "Proceed to Secure Payment" : "Sign in to subscribe"}</button>
+              <button className="secondary" type="button" onClick={() => setProOpen(false)}>Close</button>
+            </form>
+            {proMessage ? <p className="note" style={{ marginTop: 12 }}>{proMessage}</p> : null}
+            {paymentReady ? (
+              <div className="pay-box">
+                <a className="subscribe pay-button" href={PRO_PLANS[proPlan].href} target="_blank" rel="noopener noreferrer">
+                  {PRO_PLANS[proPlan].pay}
+                </a>
+                <p className="fine">Secure checkout powered by QuickBooks Payments (Credit Card or ACH). Once paid, your Pro account is activated.</p>
+              </div>
+            ) : (
+              <p className="fine" style={{ marginTop: 12 }}>
+                Or pay now:{" "}
+                <a href={PRO_PLANS[proPlan].href} target="_blank" rel="noopener noreferrer">{PRO_PLANS[proPlan].pay}</a>
+              </p>
+            )}
+            <FollowConnect />
+          </section>
         </div>
       ) : null}
     </div>
+  );
+}
+
+function PitchSelect({ value, onChange }: { value: number; onChange: (rise: number) => void }) {
+  return (
+    <label className="field">
+      <span>Roof Pitch</span>
+      <select value={value} onChange={(e) => onChange(Number(e.target.value))}>
+        {Array.from({ length: 25 }, (_, rise) => (
+          <option key={rise} value={rise}>{pitchLabel(rise)}</option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -616,12 +920,18 @@ function ResultCard({ response }: { response: CalcResponse }) {
   const lines = Array.isArray(result.lines) ? (result.lines as { name: string; quantity: string; detail: string }[]) : [];
   return (
     <section className="result" id="calc-result">
-      <p className="banner">{response.confirmation}</p>
-      <div className="usage">{response.label}</div>
-      <p className="fine" style={{ marginTop: 8 }}>Job site: {response.jobAddress}</p>
+      <h2>Materials Needed for the Job</h2>
+      {response.confirmation && response.confirmation !== "Materials Needed for the Job" ? (
+        <p className="banner">{response.confirmation}</p>
+      ) : null}
+      {response.warning ? <p className="error" role="alert">{response.warning}</p> : null}
+      {response.label ? <div className="usage">{response.label}</div> : null}
+      {response.jobAddress ? <p className="fine" style={{ marginTop: 8 }}>Job site: {response.jobAddress}</p> : null}
       <div className="metrics" style={{ marginTop: 12 }}>
         {"wallSqFt" in result ? <Metric label="Wall sq ft" value={String(result.wallSqFt)} /> : null}
-        {"roofSqFt" in result ? <Metric label="Roof sq ft" value={String(result.roofSqFt)} /> : null}
+        {"pitchLabel" in result ? <Metric label="Roof pitch" value={String(result.pitchLabel)} /> : null}
+        {"roofFootprintSqFt" in result ? <Metric label="Roof footprint sq ft" value={String(result.roofFootprintSqFt)} /> : null}
+        {"roofSqFt" in result ? <Metric label={"pitchLabel" in result ? "Roof deck sq ft" : "Roof sq ft"} value={String(result.roofSqFt)} /> : null}
         {"atticSqFt" in result ? <Metric label="Attic sq ft" value={String(result.atticSqFt)} /> : null}
         {"totalSqFt" in result ? <Metric label="Total sq ft" value={String(result.totalSqFt)} /> : null}
         {"boardFeet" in result ? <Metric label="Board feet with waste" value={String(result.boardFeet)} /> : null}

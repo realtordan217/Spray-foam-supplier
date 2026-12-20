@@ -4,12 +4,12 @@ import {
   calculateWallsAttic,
   calculateWarranty,
   FULFILLMENT,
+  isRoofPitch,
   type CalcResult,
   type CalculatorId,
   type CoatingKind,
   type Coverage,
   type FoamKind,
-  type Pitch,
   type PrimerKind,
   type RoofDensity,
   type WarrantyYears,
@@ -44,6 +44,27 @@ function inRange(value: number | null, min: number, max: number): value is numbe
   return value !== null && value >= min && value <= max;
 }
 
+export function parseJobSite(body: Record<string, unknown>): { jobAddress?: string; fulfillment?: string; error?: string } {
+  const street = cleanText(body.street, 120);
+  const city = cleanText(body.city, 60);
+  const state = cleanText(body.state, 2).toUpperCase();
+  const zip = cleanText(body.zip, 10);
+  const jobSiteAddress = cleanText(body.jobSiteAddress ?? body.jobAddress, 200);
+  const fulfillmentRaw = cleanText(body.fulfillment, 80);
+  const structuredAddress =
+    street.length >= 3 &&
+    city.length >= 2 &&
+    US_STATES.includes(state as (typeof US_STATES)[number]) &&
+    /^\d{5}(-\d{4})?$/.test(zip);
+  if (!structuredAddress && jobSiteAddress.length < 8) {
+    return { error: "Enter the job site address." };
+  }
+  return {
+    jobAddress: structuredAddress ? `${street}, ${city}, ${state} ${zip}` : jobSiteAddress,
+    fulfillment: fulfillmentRaw === FULFILLMENT.pickup ? FULFILLMENT.pickup : FULFILLMENT.delivery,
+  };
+}
+
 export function parseContact(body: Record<string, unknown>): { contact?: ContactInput; error?: string } {
   const fullName = cleanText(body.fullName, 80);
   const companyName = cleanText(body.companyName, 80);
@@ -53,17 +74,23 @@ export function parseContact(body: Record<string, unknown>): { contact?: Contact
   const city = cleanText(body.city, 60);
   const state = cleanText(body.state, 2).toUpperCase();
   const zip = cleanText(body.zip, 10);
+  const jobSiteAddress = cleanText(body.jobSiteAddress ?? body.jobAddress, 200);
   const fulfillmentRaw = cleanText(body.fulfillment, 80);
   if (fullName.length < 2) return { error: "Enter your full name." };
   if (!isEmail(email)) return { error: "Enter a valid email address." };
   const phoneNorm = normalizePhone(phone);
   if (!phoneNorm) return { error: "Enter a 10-digit phone number." };
-  if (street.length < 3) return { error: "Enter the job site street address." };
-  if (city.length < 2) return { error: "Enter the job site city." };
-  if (!US_STATES.includes(state as (typeof US_STATES)[number])) return { error: "Choose the job site state." };
-  if (!/^\d{5}(-\d{4})?$/.test(zip)) return { error: "Enter a valid job site ZIP code." };
+  const structuredAddress =
+    street.length >= 3 &&
+    city.length >= 2 &&
+    US_STATES.includes(state as (typeof US_STATES)[number]) &&
+    /^\d{5}(-\d{4})?$/.test(zip);
+  if (!structuredAddress && jobSiteAddress.length < 8) {
+    return { error: "Enter the job site address." };
+  }
   const fulfillment =
     fulfillmentRaw === FULFILLMENT.pickup ? FULFILLMENT.pickup : FULFILLMENT.delivery;
+  const jobAddress = structuredAddress ? `${street}, ${city}, ${state} ${zip}` : jobSiteAddress;
   return {
     contact: {
       fullName,
@@ -72,11 +99,11 @@ export function parseContact(body: Record<string, unknown>): { contact?: Contact
       phone,
       emailNorm: normalizeEmail(email),
       phoneNorm,
-      street,
-      city,
-      state,
-      zip,
-      jobAddress: `${street}, ${city}, ${state} ${zip}`,
+      street: structuredAddress ? street : jobAddress,
+      city: structuredAddress ? city : "",
+      state: structuredAddress ? state : "",
+      zip: structuredAddress ? zip : "",
+      jobAddress,
       fulfillment,
     },
   };
@@ -101,7 +128,7 @@ export function runCalculator(
     const wallHeightFt = num(raw.wallHeightFt);
     const wallThicknessIn = num(raw.wallThicknessIn);
     const roofThicknessIn = num(raw.roofThicknessIn);
-    const pitch = raw.pitch === "steep" || raw.pitch === "low" ? (raw.pitch as Pitch) : null;
+    const pitch = isRoofPitch(raw.pitch) ? raw.pitch : isRoofPitch(num(raw.pitch)) ? num(raw.pitch) : null;
     const coverage =
       raw.coverage === "wallsRoof" || raw.coverage === "walls" || raw.coverage === "roof"
         ? (raw.coverage as Coverage)
@@ -110,7 +137,7 @@ export function runCalculator(
     if (!inRange(lengthFt, 4, 600) || !inRange(widthFt, 4, 300) || !inRange(wallHeightFt, 4, 60)) {
       return { error: "Enter pole barn length, width, and wall height in feet." };
     }
-    if (!pitch || !coverage || !foam) return { error: "Choose pitch, coverage, and foam type." };
+    if (pitch === null || !coverage || !foam) return { error: "Choose pitch, coverage, and foam type." };
     if (coverage !== "roof" && !inRange(wallThicknessIn, 0.25, 12)) {
       return { error: "Enter a wall foam thickness between 0.25 and 12 inches." };
     }
@@ -133,10 +160,12 @@ export function runCalculator(
 
   if (calculator === "roofing" || calculator === "warranty") {
     const roofSqFt = num(raw.roofSqFt);
+    const pitch = isRoofPitch(raw.pitch) ? raw.pitch : isRoofPitch(num(raw.pitch)) ? num(raw.pitch) : null;
     const density: RoofDensity | null = raw.density === "3.0" || raw.density === "2.8" ? raw.density : null;
     const primerNeeded = raw.primerNeeded === true || raw.primerNeeded === "yes";
     const primer: PrimerKind = raw.primer === "metal" ? "metal" : "gp";
     if (!inRange(roofSqFt, 10, 500000)) return { error: "Enter the roof area in square feet." };
+    if (pitch === null) return { error: "Choose a roof pitch from 0/12 to 24/12." };
     if (!density) return { error: "Choose 2.8 lb or 3.0 lb roofing foam." };
 
     if (calculator === "warranty") {
@@ -145,7 +174,7 @@ export function runCalculator(
       const coating: "silicone" | "acrylic" | null =
         raw.coating === "acrylic" || raw.coating === "silicone" ? raw.coating : null;
       if (!warranty || !coating) return { error: "Choose a warranty term and silicone or acrylic coating." };
-      const parsed = { warranty, roofSqFt, coating, density, primerNeeded, primer, wastePct: waste };
+      const parsed = { warranty, roofSqFt, pitch, coating, density, primerNeeded, primer, wastePct: waste };
       return { calculator: "warranty" as const, result: calculateWarranty(parsed), inputs: parsed };
     }
 
@@ -158,6 +187,7 @@ export function runCalculator(
     if (!inRange(coatingMils, 10, 60)) return { error: "Enter a dry film thickness between 10 and 60 mils." };
     const parsed = {
       roofSqFt,
+      pitch,
       density,
       thicknessIn,
       coating,
