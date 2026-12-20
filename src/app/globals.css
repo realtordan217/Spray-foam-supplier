@@ -293,7 +293,7 @@ textarea { min-height: 88px; resize: vertical; }
   .app { padding-top: 10px; }
   .topbar { gap: 8px; margin-bottom: 10px; }
   .brand img { width: min(168px, 48vw); }
-  .phones { grid-template-columns: 1fr 1fr; }
+  .phones { grid-template-columns: 1fr; }
   .phone { min-height: 42px; padding: 8px 10px; font-size: 0.82rem; }
   .hero { padding: 12px; margin-bottom: 10px; }
   .hero h1 { font-size: 1.15rem; }
@@ -304,7 +304,7 @@ textarea { min-height: 88px; resize: vertical; }
 
 @media (min-width: 720px) {
   .app { padding: 24px 18px 140px; }
-  .phones { grid-template-columns: 1fr 1fr; }
+  .phones { grid-template-columns: 1fr; }
   .tabs { display: grid; }
   .dock { display: none; }
   .two { grid-template-columns: 1fr 1fr; }

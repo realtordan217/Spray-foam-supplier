@@ -20,7 +20,7 @@ export const PRIMARY_MATERIAL = {
 
 export const FULFILLMENT = {
   delivery: "Delivery (LTL Freight or Full Truckload)",
-  pickup: "Warehouse Pickup — 136 Judd, Glenarm, IL",
+  pickup: "Pickup available in Illinois and Texas — LTL loads shipped daily",
 } as const;
 
 export type FoamKind = "openCell" | "closedCell";

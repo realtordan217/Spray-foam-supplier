@@ -120,9 +120,9 @@ test("job site address can be a single required field", () => {
     fullName: "Test Contractor",
     email: "crew@example.com",
     phone: "2175550100",
-    jobSiteAddress: "136 Judd, Glenarm, IL 62536",
+    jobSiteAddress: "100 Main St, Springfield, IL 62701",
   });
-  assert.equal(parsed.contact?.jobAddress, "136 Judd, Glenarm, IL 62536");
+  assert.equal(parsed.contact?.jobAddress, "100 Main St, Springfield, IL 62701");
 });
 
 test("rate limit uses the proxy hop instead of a visitor-supplied forwarded IP", () => {
@@ -141,7 +141,7 @@ test("google form payload uses the verified entry ids and stays mocked in tests"
     email: "crew@example.com",
     phone: "2175550100",
     fulfillment: "Delivery (LTL Freight or Full Truckload)",
-    jobAddress: "100 Main St, Glenarm, IL 62536",
+    jobAddress: "100 Main St, Springfield, IL 62701",
     primaryMaterial: "2.8 lb Roofing Foam",
     primaryQuantity: "2 sets",
     secondaryMaterial: "GreenSil 100 Silicone (5 gal pail)",
@@ -154,5 +154,5 @@ test("google form payload uses the verified entry ids and stays mocked in tests"
   assert.equal(body.get("entry.1184543220"), "Test Contractor");
   assert.equal(body.get("entry.556536520"), "2.8 lb Roofing Foam");
   assert.equal(body.get("entry.1853193105"), "Delivery (LTL Freight or Full Truckload)");
-  assert.equal(body.get("entry.902374729"), "100 Main St, Glenarm, IL 62536");
+  assert.equal(body.get("entry.902374729"), "100 Main St, Springfield, IL 62701");
 });

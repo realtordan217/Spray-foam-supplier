@@ -89,7 +89,7 @@ export async function POST(request: Request) {
     result: calculated.result,
     jobAddress: contact.jobAddress,
     warning:
-      "Materials are shown below. The quote could not be saved just now — call (877) 362-6552 if you need Dan to follow up.",
+      "Materials are shown below. The quote could not be saved just now — call (877) 362-6552 if you need The Spray Foam Supplier to follow up.",
     confirmation: "Materials Needed for the Job",
   };
 

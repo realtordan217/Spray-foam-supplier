@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   const note = cleanText(body.note, 400);
   const phoneNorm = normalizePhone(phone);
   if (fullName.length < 2 || !isEmail(email) || !phoneNorm) {
-    return json({ error: "Enter your name, email, and phone so Dan can set up Pro access." }, 400);
+    return json({ error: "Enter your name, email, and phone so The Spray Foam Supplier can set up Pro access." }, 400);
   }
 
   const recent = await sql<{ n: number }>(

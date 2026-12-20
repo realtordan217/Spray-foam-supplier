@@ -354,10 +354,6 @@ export function CalculatorApp() {
             <span>Call</span>
             (877) 362-6552
           </a>
-          <a className="phone" href="tel:+12175538661">
-            <span>Direct to Dan</span>
-            217-553-8661
-          </a>
         </div>
       </header>
 
@@ -365,7 +361,7 @@ export function CalculatorApp() {
         <h1>Job-site material calculator</h1>
         <p>
           Enter the job measurements to see the materials needed. No material prices are shown here.
-          Add your name, phone, email, and job site address, then tap Calculate Materials to send the takeoff to Dan.
+          Add your name, phone, email, and job site address, then tap Calculate Materials to send the takeoff to The Spray Foam Supplier.
         </p>
         <div className="usage">{usageLabel}</div>
       </section>
@@ -603,10 +599,10 @@ export function CalculatorApp() {
             <label className="field"><span>Company Name (optional)</span><input value={contact.companyName} onChange={(e) => setContact({ ...contact, companyName: e.target.value })} autoComplete="organization" /></label>
             <div className="choices stack">
               <button type="button" className={contact.fulfillment === FULFILLMENT.delivery ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.delivery })}>Delivery (LTL Freight or Full Truckload)</button>
-              <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>Warehouse Pickup — 136 Judd, Glenarm, IL</button>
+              <button type="button" className={contact.fulfillment === FULFILLMENT.pickup ? "choice active" : "choice"} onClick={() => setContact({ ...contact, fulfillment: FULFILLMENT.pickup })}>{FULFILLMENT.pickup}</button>
             </div>
             <input className="hp" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
-            <p className="fine">Submitting sends your contact details and this material takeoff to The Spray Foam Supplier so Dan can prepare a quote with shipping and tax.</p>
+            <p className="fine">Submitting sends your contact details and this material takeoff to The Spray Foam Supplier so they can prepare a quote with shipping and tax.</p>
             <button className="primary" disabled={busy} type="submit">{busy ? "Calculating…" : "Calculate Materials"}</button>
           </form>
         </section>
@@ -629,8 +625,8 @@ export function CalculatorApp() {
       ) : null}
 
       <footer className="footer">
-        <p>The Spray Foam Supplier · TheSprayFoamSupplier.com · Call (877) 362-6552 · Direct to Dan: 217-553-8661</p>
-        <p>Warehouse pickup: 136 Judd, Glenarm, IL. Quantities are planning takeoffs. Dan confirms the material quote, shipping, and tax.</p>
+        <p>The Spray Foam Supplier · TheSprayFoamSupplier.com · Call (877) 362-6552</p>
+        <p>Pickup available in Illinois and Texas — LTL loads shipped daily. Quantities are planning takeoffs. The Spray Foam Supplier will confirm the material quote, shipping, and tax.</p>
       </footer>
 
       <nav className="dock" aria-label="Calculator tabs">
