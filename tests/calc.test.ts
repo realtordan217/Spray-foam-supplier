@@ -6,6 +6,7 @@ import {
   calculateWallsAttic,
   calculateWarranty,
   packageGallons,
+  pitchSlopeFactor,
 } from "../src/lib/calc.ts";
 import { buildFormBody, googleFormLive } from "../src/lib/google-form.ts";
 import { clientIp } from "../src/lib/http.ts";
@@ -17,7 +18,7 @@ test("pole barn geometry matches the worksheet", () => {
     lengthFt: 40,
     widthFt: 30,
     wallHeightFt: 12,
-    pitch: "low",
+    pitch: 4,
     coverage: "wallsRoof",
     foam: "openCell",
     wallThicknessIn: 3.5,
@@ -25,10 +26,12 @@ test("pole barn geometry matches the worksheet", () => {
     wastePct: 10,
   });
   assert.equal(result.wallSqFt, 1680);
-  assert.equal(result.roofSqFt, 1280);
-  assert.equal(result.totalSqFt, 2960);
-  assert.equal(result.boardFeet, 11396);
-  assert.equal(result.setsExact, 0.67);
+  assert.equal(result.roofFootprintSqFt, 1280);
+  assert.equal(result.pitchFactor, 1.054);
+  assert.equal(result.roofSqFt, 1349.1);
+  assert.equal(result.totalSqFt, 3029.1);
+  assert.equal(result.boardFeet, 11662.1);
+  assert.equal(result.setsExact, 0.69);
   assert.equal(result.setsWhole, 1);
   assert.equal(result.rValueWall, 12.95);
   assert.equal(result.primaryMaterial, "Open Cell Spray Foam (0.5 lb)");
@@ -39,19 +42,56 @@ test("split closed-cell thickness uses separate wall and roof inches", () => {
     lengthFt: 40,
     widthFt: 30,
     wallHeightFt: 12,
-    pitch: "steep",
+    pitch: 6,
     coverage: "wallsRoof",
     foam: "closedCell",
     wallThicknessIn: 2,
     roofThicknessIn: 3,
     wastePct: 10,
   });
-  assert.equal(result.boardFeet, 7920);
+  assert.equal(result.pitchFactor, 1.118);
+  assert.equal(result.roofSqFt, 1431);
+  assert.equal(result.boardFeet, 8418.4);
   assert.equal(result.setsWhole, 2);
   assert.equal(result.rValueWall, 14.5);
   assert.equal(result.rValueRoof, 21.75);
-  assert.match(result.pitchNote || "", /custom roof check/);
+  assert.match(result.pitchLabel, /6\/12/);
   assert.equal(result.primaryMaterial, "Closed Cell Spray Foam (2.0 lb HFO)");
+});
+
+test("pole barn roof pitch multipliers match Calculator.net slope factors", () => {
+  assert.equal(pitchSlopeFactor(0), 1);
+  assert.equal(pitchSlopeFactor(1), 1.003);
+  assert.equal(pitchSlopeFactor(4), 1.054);
+  assert.equal(pitchSlopeFactor(6), 1.118);
+  assert.equal(pitchSlopeFactor(12), 1.414);
+  assert.equal(pitchSlopeFactor(24), 2.236);
+
+  const flat = calculatePoleBarn({
+    lengthFt: 40,
+    widthFt: 30,
+    wallHeightFt: 12,
+    pitch: 0,
+    coverage: "roof",
+    foam: "closedCell",
+    wallThicknessIn: 0,
+    roofThicknessIn: 2,
+    wastePct: 0,
+  });
+  const steep = calculatePoleBarn({
+    lengthFt: 40,
+    widthFt: 30,
+    wallHeightFt: 12,
+    pitch: 12,
+    coverage: "roof",
+    foam: "closedCell",
+    wallThicknessIn: 0,
+    roofThicknessIn: 2,
+    wastePct: 0,
+  });
+  assert.equal(flat.roofSqFt, 1280);
+  assert.equal(steep.roofSqFt, 1809.9);
+  assert.equal(steep.pitchLabel, "12/12 · 1.414×");
 });
 
 test("roofing takeoff packages silicone and primer", () => {

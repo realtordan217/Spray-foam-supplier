@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { FULFILLMENT, WARRANTY_SPECS, type CalculatorId } from "@/lib/calc";
+import { DEFAULT_POLE_BARN_PITCH, FULFILLMENT, WARRANTY_SPECS, pitchLabel, type CalculatorId } from "@/lib/calc";
 import { isEmail, normalizePhone } from "@/lib/normalize";
 import { runCalculator } from "@/lib/validate";
 
@@ -92,7 +92,7 @@ export function CalculatorApp() {
   const [lengthFt, setLengthFt] = useState("");
   const [widthFt, setWidthFt] = useState("");
   const [wallHeightFt, setWallHeightFt] = useState("");
-  const [pitch, setPitch] = useState<"low" | "steep">("low");
+  const [pitch, setPitch] = useState(DEFAULT_POLE_BARN_PITCH);
   const [coverage, setCoverage] = useState<"wallsRoof" | "walls" | "roof">("wallsRoof");
   const [foam, setFoam] = useState<"openCell" | "closedCell">("closedCell");
   const [thicknessChoice, setThicknessChoice] = useState("2");
@@ -423,21 +423,22 @@ export function CalculatorApp() {
           {tab === "poleBarn" ? (
             <>
               <h2>Pole Barn Foam Calculator</h2>
-              <p className="lede">Wall sq ft uses the full perimeter. Roof deck adds 2 ft of width for overhangs.</p>
+              <p className="lede">Wall sq ft uses the full perimeter. Roof deck adds 2 ft of width for overhangs, then multiplies by the roof pitch slope factor.</p>
               <div className="grid">
                 <div className="two">
                   <label className="field"><span>Length (ft)</span><input inputMode="decimal" value={lengthFt} onChange={(e) => setLengthFt(e.target.value)} /></label>
                   <label className="field"><span>Width (ft)</span><input inputMode="decimal" value={widthFt} onChange={(e) => setWidthFt(e.target.value)} /></label>
                 </div>
                 <label className="field"><span>Exterior Wall Height (ft)</span><input inputMode="decimal" value={wallHeightFt} onChange={(e) => setWallHeightFt(e.target.value)} /></label>
-                <div>
-                  <label className="field"><span>Roof Pitch</span></label>
-                  <div className="choices">
-                    <button type="button" className={pitch === "low" ? "choice active" : "choice"} onClick={() => setPitch("low")}>4/12 or less</button>
-                    <button type="button" className={pitch === "steep" ? "choice active" : "choice"} onClick={() => setPitch("steep")}>Steeper than 4/12</button>
-                  </div>
-                </div>
-                {pitch === "steep" ? <p className="note">Steeper than 4/12 needs a custom roof check before the roof deck quantity is final.</p> : null}
+                <label className="field">
+                  <span>Roof Pitch</span>
+                  <select value={pitch} onChange={(e) => setPitch(Number(e.target.value))}>
+                    {Array.from({ length: 25 }, (_, rise) => (
+                      <option key={rise} value={rise}>{pitchLabel(rise)}</option>
+                    ))}
+                  </select>
+                </label>
+                <p className="note">Roof deck sq ft = (width + 2 ft overhangs) × length × {pitchLabel(pitch)} slope factor.</p>
                 <div>
                   <label className="field"><span>Coverage</span></label>
                   <div className="choices">
@@ -659,7 +660,8 @@ function ResultCard({ response }: { response: CalcResponse }) {
       {response.jobAddress ? <p className="fine" style={{ marginTop: 8 }}>Job site: {response.jobAddress}</p> : null}
       <div className="metrics" style={{ marginTop: 12 }}>
         {"wallSqFt" in result ? <Metric label="Wall sq ft" value={String(result.wallSqFt)} /> : null}
-        {"roofSqFt" in result ? <Metric label="Roof sq ft" value={String(result.roofSqFt)} /> : null}
+        {"pitchLabel" in result ? <Metric label="Roof pitch" value={String(result.pitchLabel)} /> : null}
+        {"roofSqFt" in result ? <Metric label={"calculator" in result && result.calculator === "poleBarn" ? "Roof deck sq ft" : "Roof sq ft"} value={String(result.roofSqFt)} /> : null}
         {"atticSqFt" in result ? <Metric label="Attic sq ft" value={String(result.atticSqFt)} /> : null}
         {"totalSqFt" in result ? <Metric label="Total sq ft" value={String(result.totalSqFt)} /> : null}
         {"boardFeet" in result ? <Metric label="Board feet with waste" value={String(result.boardFeet)} /> : null}

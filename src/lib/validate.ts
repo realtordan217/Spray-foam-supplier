@@ -4,12 +4,12 @@ import {
   calculateWallsAttic,
   calculateWarranty,
   FULFILLMENT,
+  isPoleBarnPitch,
   type CalcResult,
   type CalculatorId,
   type CoatingKind,
   type Coverage,
   type FoamKind,
-  type Pitch,
   type PrimerKind,
   type RoofDensity,
   type WarrantyYears,
@@ -107,7 +107,7 @@ export function runCalculator(
     const wallHeightFt = num(raw.wallHeightFt);
     const wallThicknessIn = num(raw.wallThicknessIn);
     const roofThicknessIn = num(raw.roofThicknessIn);
-    const pitch = raw.pitch === "steep" || raw.pitch === "low" ? (raw.pitch as Pitch) : null;
+    const pitch = isPoleBarnPitch(raw.pitch) ? raw.pitch : isPoleBarnPitch(num(raw.pitch)) ? num(raw.pitch) : null;
     const coverage =
       raw.coverage === "wallsRoof" || raw.coverage === "walls" || raw.coverage === "roof"
         ? (raw.coverage as Coverage)
@@ -116,7 +116,7 @@ export function runCalculator(
     if (!inRange(lengthFt, 4, 600) || !inRange(widthFt, 4, 300) || !inRange(wallHeightFt, 4, 60)) {
       return { error: "Enter pole barn length, width, and wall height in feet." };
     }
-    if (!pitch || !coverage || !foam) return { error: "Choose pitch, coverage, and foam type." };
+    if (pitch === null || !coverage || !foam) return { error: "Choose pitch, coverage, and foam type." };
     if (coverage !== "roof" && !inRange(wallThicknessIn, 0.25, 12)) {
       return { error: "Enter a wall foam thickness between 0.25 and 12 inches." };
     }
