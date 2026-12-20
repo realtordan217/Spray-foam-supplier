@@ -26,6 +26,17 @@ export function previewRequested(request: Request, body?: Record<string, unknown
   return body?.previewPro === true;
 }
 
+export function previewEmails(): string[] {
+  return (process.env.PRO_PREVIEW_EMAILS ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function accountCanPreview(emailNorm: string): boolean {
+  return previewEmails().includes(emailNorm.trim().toLowerCase());
+}
+
 export async function loadProfile(userId: string, seed?: { companyName?: string | null; phone?: string; email?: string }): Promise<ProProfile> {
   const fallback = defaultProfile(seed);
   const rows = await sql<ProfileRow>(

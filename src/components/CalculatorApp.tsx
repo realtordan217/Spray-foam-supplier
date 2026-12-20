@@ -150,6 +150,7 @@ export function CalculatorApp() {
   const [proPaused, setProPaused] = useState(false);
   const [proActive, setProActive] = useState(false);
   const [previewPro, setPreviewPro] = useState(false);
+  const [canPreviewPro, setCanPreviewPro] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [profile, setProfile] = useState<ProProfile>(defaultProfile());
   const [quoteOpen, setQuoteOpen] = useState(false);
@@ -205,7 +206,7 @@ export function CalculatorApp() {
   const [proMessage, setProMessage] = useState("");
 
   const thicknessPresets = foam === "openCell" ? ["3.5", "5.5", "custom"] : ["1", "1.5", "2", "3", "custom"];
-  const proUnlocked = proActive || previewPro;
+  const proUnlocked = proActive || (previewPro && canPreviewPro);
 
   useEffect(() => {
     const remembered = loadContact();
@@ -225,6 +226,7 @@ export function CalculatorApp() {
         label?: string;
         proActive?: boolean;
         proStatus?: string;
+        canPreviewPro?: boolean;
       };
       if (data.user) {
         setAccount(data.user);
@@ -239,19 +241,28 @@ export function CalculatorApp() {
         setPaywalled(Boolean(data.paywalled));
         setProActive(Boolean(data.proActive));
         setProPaused(data.proStatus === "paused");
-        if (data.proActive || preview) {
-          void loadProfile(Boolean(data.proActive) ? false : preview);
+        const allowedPreview = Boolean(data.canPreviewPro);
+        setCanPreviewPro(allowedPreview);
+        const previewOn = allowedPreview && preview;
+        if (!allowedPreview) {
+          setPreviewPro(false);
+          sessionStorage.removeItem("sfs-preview-pro");
+        }
+        if (data.proActive || previewOn) {
+          void loadProfile(Boolean(data.proActive) ? false : previewOn);
         }
       } else {
         setAccount(null);
         setProPaused(false);
         setProActive(false);
         setPreviewPro(false);
+        setCanPreviewPro(false);
       }
     } catch {
       setAccount(null);
       setProPaused(false);
       setProActive(false);
+      setCanPreviewPro(false);
     } finally {
       setAuthReady(true);
     }
@@ -388,6 +399,7 @@ export function CalculatorApp() {
     setProPaused(false);
     setProActive(false);
     setPreviewPro(false);
+    setCanPreviewPro(false);
     sessionStorage.removeItem("sfs-preview-pro");
     setSetupOpen(false);
     setQuoteOpen(false);
@@ -569,7 +581,7 @@ export function CalculatorApp() {
                 void loadProfile(previewPro && !proActive);
               }}>Pro Setup</button>
             ) : null}
-            {account && !proActive ? (
+            {account && !proActive && canPreviewPro ? (
               <button
                 className={previewPro ? "subscribe" : "showcase-btn"}
                 type="button"

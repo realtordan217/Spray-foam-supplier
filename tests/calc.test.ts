@@ -11,6 +11,7 @@ import {
 import { buildFormBody, googleFormLive } from "../src/lib/google-form.ts";
 import { hashPassword, verifyPassword } from "../src/lib/auth.ts";
 import { effectiveProStatus, extendPaidThrough, hasProAccess } from "../src/lib/pro.ts";
+import { canUseProFeatures } from "../src/lib/pro-access.ts";
 import { clientIp } from "../src/lib/http.ts";
 import { normalizePhone } from "../src/lib/normalize.ts";
 import { cleanText } from "../src/lib/normalize.ts";
@@ -226,6 +227,33 @@ test("pro access stays active through the 3-day grace period", () => {
   assert.equal(effectiveProStatus(account, "2026-01-14"), "paused");
   assert.equal(extendPaidThrough("2026-01-10", "monthly", "2026-01-01"), "2026-02-09");
   assert.equal(extendPaidThrough(null, "annual", "2026-01-01"), "2027-01-01");
+});
+
+test("preview Pro headers do not unlock Pro unless the account is allowlisted", () => {
+  const user = {
+    id: "user-1",
+    full_name: "Test Contractor",
+    company_name: "Test Co",
+    email: "crew@example.com",
+    phone: "3125550100",
+    email_norm: "crew@example.com",
+    phone_norm: "3125550100",
+    session_version: 1,
+    pro_plan: "free",
+    pro_status: "free",
+    pro_paid_through: null,
+  };
+  const request = new Request("http://localhost/api/pro/profile", {
+    headers: { "x-pro-preview": "1" },
+  });
+  const previous = process.env.PRO_PREVIEW_EMAILS;
+  process.env.PRO_PREVIEW_EMAILS = "";
+  assert.equal(canUseProFeatures(user, request, { previewPro: true }), false);
+  process.env.PRO_PREVIEW_EMAILS = "owner@example.com";
+  assert.equal(canUseProFeatures(user, request, { previewPro: true }), false);
+  process.env.PRO_PREVIEW_EMAILS = "crew@example.com";
+  assert.equal(canUseProFeatures(user, request, { previewPro: true }), true);
+  process.env.PRO_PREVIEW_EMAILS = previous;
 });
 
 test("contractor passwords hash with a per-user salt", () => {

@@ -1,7 +1,12 @@
 import { hasProAccess } from "./pro";
-import { previewRequested } from "./pro-store";
+import { accountCanPreview, previewRequested } from "./pro-store";
 import type { Contractor } from "./auth";
 
+export function canPreviewPro(user: Contractor): boolean {
+  return accountCanPreview(user.email_norm || user.email);
+}
+
 export function canUseProFeatures(user: Contractor, request: Request, body?: Record<string, unknown> | null): boolean {
-  return hasProAccess(user) || previewRequested(request, body);
+  if (hasProAccess(user)) return true;
+  return canPreviewPro(user) && previewRequested(request, body);
 }
