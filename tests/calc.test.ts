@@ -97,6 +97,7 @@ test("pole barn roof pitch multipliers match Calculator.net slope factors", () =
 test("roofing takeoff packages silicone and primer", () => {
   const result = calculateRoofing({
     roofSqFt: 2000,
+    pitch: 0,
     density: "2.8",
     thicknessIn: 1.5,
     coating: "silicone",
@@ -112,12 +113,36 @@ test("roofing takeoff packages silicone and primer", () => {
   assert.equal(result.coatingPack.pails, 7);
   assert.equal(result.primerPack?.gallons, 11);
   assert.equal(result.secondaryMaterial, "GreenSil 100 Silicone (5 gal pail)");
+  assert.equal(result.roofSqFt, 2000);
+  assert.equal(result.pitchFactor, 1);
+});
+
+test("roofing pitch multiplies footprint into deck area and materials", () => {
+  const result = calculateRoofing({
+    roofSqFt: 2000,
+    pitch: 4,
+    density: "2.8",
+    thicknessIn: 1.5,
+    coating: "silicone",
+    coatingMils: 20,
+    primerNeeded: true,
+    primer: "gp",
+    wastePct: 10,
+  });
+  assert.equal(result.pitchFactor, 1.054);
+  assert.equal(result.roofFootprintSqFt, 2000);
+  assert.equal(result.roofSqFt, 2108);
+  assert.equal(result.boardFeet, 3478.2);
+  assert.equal(result.setsWhole, 2);
+  assert.equal(result.coatingPack.gallons, 34.78);
+  assert.equal(result.primerPack?.gallons, 11.59);
 });
 
 test("warranty builder applies the 20-year spec", () => {
   const result = calculateWarranty({
     warranty: "20",
     roofSqFt: 2000,
+    pitch: 0,
     coating: "silicone",
     density: "2.8",
     primerNeeded: false,
@@ -129,6 +154,23 @@ test("warranty builder applies the 20-year spec", () => {
   assert.equal(result.boardFeet, 4400);
   assert.equal(result.setsWhole, 2);
   assert.equal(result.coatingPack.gallons, 49.5);
+});
+
+test("warranty pitch increases roof deck area and coating quantity", () => {
+  const result = calculateWarranty({
+    warranty: "20",
+    roofSqFt: 2000,
+    pitch: 6,
+    coating: "silicone",
+    density: "2.8",
+    primerNeeded: false,
+    primer: "gp",
+    wastePct: 10,
+  });
+  assert.equal(result.pitchFactor, 1.118);
+  assert.equal(result.roofSqFt, 2236);
+  assert.equal(result.boardFeet, 4919.2);
+  assert.equal(result.coatingPack.gallons, 55.34);
 });
 
 test("wall and attic yield uses the selected foam set size", () => {

@@ -4,7 +4,7 @@ import {
   calculateWallsAttic,
   calculateWarranty,
   FULFILLMENT,
-  isPoleBarnPitch,
+  isRoofPitch,
   type CalcResult,
   type CalculatorId,
   type CoatingKind,
@@ -107,7 +107,7 @@ export function runCalculator(
     const wallHeightFt = num(raw.wallHeightFt);
     const wallThicknessIn = num(raw.wallThicknessIn);
     const roofThicknessIn = num(raw.roofThicknessIn);
-    const pitch = isPoleBarnPitch(raw.pitch) ? raw.pitch : isPoleBarnPitch(num(raw.pitch)) ? num(raw.pitch) : null;
+    const pitch = isRoofPitch(raw.pitch) ? raw.pitch : isRoofPitch(num(raw.pitch)) ? num(raw.pitch) : null;
     const coverage =
       raw.coverage === "wallsRoof" || raw.coverage === "walls" || raw.coverage === "roof"
         ? (raw.coverage as Coverage)
@@ -139,10 +139,12 @@ export function runCalculator(
 
   if (calculator === "roofing" || calculator === "warranty") {
     const roofSqFt = num(raw.roofSqFt);
+    const pitch = isRoofPitch(raw.pitch) ? raw.pitch : isRoofPitch(num(raw.pitch)) ? num(raw.pitch) : null;
     const density: RoofDensity | null = raw.density === "3.0" || raw.density === "2.8" ? raw.density : null;
     const primerNeeded = raw.primerNeeded === true || raw.primerNeeded === "yes";
     const primer: PrimerKind = raw.primer === "metal" ? "metal" : "gp";
     if (!inRange(roofSqFt, 10, 500000)) return { error: "Enter the roof area in square feet." };
+    if (pitch === null) return { error: "Choose a roof pitch from 0/12 to 24/12." };
     if (!density) return { error: "Choose 2.8 lb or 3.0 lb roofing foam." };
 
     if (calculator === "warranty") {
@@ -151,7 +153,7 @@ export function runCalculator(
       const coating: "silicone" | "acrylic" | null =
         raw.coating === "acrylic" || raw.coating === "silicone" ? raw.coating : null;
       if (!warranty || !coating) return { error: "Choose a warranty term and silicone or acrylic coating." };
-      const parsed = { warranty, roofSqFt, coating, density, primerNeeded, primer, wastePct: waste };
+      const parsed = { warranty, roofSqFt, pitch, coating, density, primerNeeded, primer, wastePct: waste };
       return { calculator: "warranty" as const, result: calculateWarranty(parsed), inputs: parsed };
     }
 
@@ -164,6 +166,7 @@ export function runCalculator(
     if (!inRange(coatingMils, 10, 60)) return { error: "Enter a dry film thickness between 10 and 60 mils." };
     const parsed = {
       roofSqFt,
+      pitch,
       density,
       thicknessIn,
       coating,

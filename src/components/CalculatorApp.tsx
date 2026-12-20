@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_POLE_BARN_PITCH, FULFILLMENT, WARRANTY_SPECS, pitchLabel, type CalculatorId } from "@/lib/calc";
+import { DEFAULT_FLAT_ROOF_PITCH, DEFAULT_POLE_BARN_PITCH, FULFILLMENT, WARRANTY_SPECS, pitchLabel, type CalculatorId } from "@/lib/calc";
 import { isEmail, normalizePhone } from "@/lib/normalize";
 import { runCalculator } from "@/lib/validate";
 
@@ -103,6 +103,7 @@ export function CalculatorApp() {
   const [wastePct, setWastePct] = useState("10");
 
   const [roofSqFt, setRoofSqFt] = useState("");
+  const [roofPitch, setRoofPitch] = useState(DEFAULT_FLAT_ROOF_PITCH);
   const [density, setDensity] = useState<"2.8" | "3.0">("2.8");
   const [roofThicknessIn, setRoofThicknessIn] = useState("1.5");
   const [coating, setCoating] = useState<"silicone" | "acrylic" | "polyurea">("silicone");
@@ -113,6 +114,7 @@ export function CalculatorApp() {
   const [warranty, setWarranty] = useState<"10" | "15" | "20">("10");
   const [warrantyCoating, setWarrantyCoating] = useState<"silicone" | "acrylic">("silicone");
   const [warrantySqFt, setWarrantySqFt] = useState("");
+  const [warrantyPitch, setWarrantyPitch] = useState(DEFAULT_FLAT_ROOF_PITCH);
   const [warrantyDensity, setWarrantyDensity] = useState<"2.8" | "3.0">("2.8");
   const [warrantyPrimer, setWarrantyPrimer] = useState(false);
   const [warrantyPrimerKind, setWarrantyPrimerKind] = useState<"gp" | "metal">("gp");
@@ -157,6 +159,7 @@ export function CalculatorApp() {
     if (tab === "roofing") {
       return {
         roofSqFt: num(roofSqFt),
+        pitch: roofPitch,
         density,
         thicknessIn: num(roofThicknessIn),
         coating,
@@ -170,6 +173,7 @@ export function CalculatorApp() {
       return {
         warranty,
         roofSqFt: num(warrantySqFt),
+        pitch: warrantyPitch,
         coating: warrantyCoating,
         density: warrantyDensity,
         primerNeeded: warrantyPrimer,
@@ -186,8 +190,8 @@ export function CalculatorApp() {
     };
   }, [
     tab, lengthFt, widthFt, wallHeightFt, pitch, coverage, foam, thicknessChoice, customThickness,
-    split, wallThickness, roofThickness, wastePct, roofSqFt, density, roofThicknessIn, coating,
-    coatingMils, primerNeeded, primer, warranty, warrantySqFt, warrantyCoating, warrantyDensity,
+    split, wallThickness, roofThickness, wastePct, roofSqFt, roofPitch, density, roofThicknessIn, coating,
+    coatingMils, primerNeeded, primer, warranty, warrantySqFt, warrantyPitch, warrantyCoating, warrantyDensity,
     warrantyPrimer, warrantyPrimerKind, warrantyWaste, wallSqFt, atticSqFt, atticFoam, atticThickness, atticWaste,
   ]);
 
@@ -430,14 +434,7 @@ export function CalculatorApp() {
                   <label className="field"><span>Width (ft)</span><input inputMode="decimal" value={widthFt} onChange={(e) => setWidthFt(e.target.value)} /></label>
                 </div>
                 <label className="field"><span>Exterior Wall Height (ft)</span><input inputMode="decimal" value={wallHeightFt} onChange={(e) => setWallHeightFt(e.target.value)} /></label>
-                <label className="field">
-                  <span>Roof Pitch</span>
-                  <select value={pitch} onChange={(e) => setPitch(Number(e.target.value))}>
-                    {Array.from({ length: 25 }, (_, rise) => (
-                      <option key={rise} value={rise}>{pitchLabel(rise)}</option>
-                    ))}
-                  </select>
-                </label>
+                <PitchSelect value={pitch} onChange={setPitch} />
                 <p className="note">Roof deck sq ft = (width + 2 ft overhangs) × length × {pitchLabel(pitch)} slope factor.</p>
                 <div>
                   <label className="field"><span>Coverage</span></label>
@@ -490,9 +487,10 @@ export function CalculatorApp() {
           {tab === "roofing" ? (
             <>
               <h2>SPF Roofing & Coating Takeoff</h2>
-              <p className="lede">Foam sets use 3,200 board feet per set. Coating gallons are planning estimates.</p>
+              <p className="lede">Enter the horizontal roof footprint. Pitch multiplies that area by the Calculator.net slope factor. Foam sets use 3,200 board feet per set.</p>
               <div className="grid">
-                <label className="field"><span>Roof area (sq ft)</span><input inputMode="decimal" value={roofSqFt} onChange={(e) => setRoofSqFt(e.target.value)} /></label>
+                <label className="field"><span>Roof footprint (sq ft)</span><input inputMode="decimal" value={roofSqFt} onChange={(e) => setRoofSqFt(e.target.value)} /></label>
+                <PitchSelect value={roofPitch} onChange={setRoofPitch} />
                 <div className="choices">
                   <button type="button" className={density === "2.8" ? "choice active" : "choice"} onClick={() => setDensity("2.8")}>2.8 lb Roofing Foam</button>
                   <button type="button" className={density === "3.0" ? "choice active" : "choice"} onClick={() => setDensity("3.0")}>3.0 lb Roofing Foam</button>
@@ -537,7 +535,8 @@ export function CalculatorApp() {
                 <p className="note">
                   {warrantySpec.label}: {warrantySpec.foamInches}&quot; roofing foam + {warrantySpec.coatingMils} mils {warrantyCoating === "silicone" ? "silicone" : "acrylic"}.
                 </p>
-                <label className="field"><span>Roof area (sq ft)</span><input inputMode="decimal" value={warrantySqFt} onChange={(e) => setWarrantySqFt(e.target.value)} /></label>
+                <label className="field"><span>Roof footprint (sq ft)</span><input inputMode="decimal" value={warrantySqFt} onChange={(e) => setWarrantySqFt(e.target.value)} /></label>
+                <PitchSelect value={warrantyPitch} onChange={setWarrantyPitch} />
                 <div className="choices">
                   <button type="button" className={warrantyCoating === "silicone" ? "choice active" : "choice"} onClick={() => setWarrantyCoating("silicone")}>Silicone</button>
                   <button type="button" className={warrantyCoating === "acrylic" ? "choice active" : "choice"} onClick={() => setWarrantyCoating("acrylic")}>Acrylic</button>
@@ -646,6 +645,19 @@ export function CalculatorApp() {
   );
 }
 
+function PitchSelect({ value, onChange }: { value: number; onChange: (rise: number) => void }) {
+  return (
+    <label className="field">
+      <span>Roof Pitch</span>
+      <select value={value} onChange={(e) => onChange(Number(e.target.value))}>
+        {Array.from({ length: 25 }, (_, rise) => (
+          <option key={rise} value={rise}>{pitchLabel(rise)}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function ResultCard({ response }: { response: CalcResponse }) {
   const result = response.result || {};
   const lines = Array.isArray(result.lines) ? (result.lines as { name: string; quantity: string; detail: string }[]) : [];
@@ -661,7 +673,8 @@ function ResultCard({ response }: { response: CalcResponse }) {
       <div className="metrics" style={{ marginTop: 12 }}>
         {"wallSqFt" in result ? <Metric label="Wall sq ft" value={String(result.wallSqFt)} /> : null}
         {"pitchLabel" in result ? <Metric label="Roof pitch" value={String(result.pitchLabel)} /> : null}
-        {"roofSqFt" in result ? <Metric label={"calculator" in result && result.calculator === "poleBarn" ? "Roof deck sq ft" : "Roof sq ft"} value={String(result.roofSqFt)} /> : null}
+        {"roofFootprintSqFt" in result ? <Metric label="Roof footprint sq ft" value={String(result.roofFootprintSqFt)} /> : null}
+        {"roofSqFt" in result ? <Metric label={"pitchLabel" in result ? "Roof deck sq ft" : "Roof sq ft"} value={String(result.roofSqFt)} /> : null}
         {"atticSqFt" in result ? <Metric label="Attic sq ft" value={String(result.atticSqFt)} /> : null}
         {"totalSqFt" in result ? <Metric label="Total sq ft" value={String(result.totalSqFt)} /> : null}
         {"boardFeet" in result ? <Metric label="Board feet with waste" value={String(result.boardFeet)} /> : null}
