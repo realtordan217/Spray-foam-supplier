@@ -1,4 +1,5 @@
-const MAX_JSON_BYTES = 20000;
+const MAX_JSON_BYTES = 40000;
+const MAX_PROFILE_JSON_BYTES = 40000;
 
 export function clientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -20,15 +21,15 @@ export function sameOriginOk(request: Request): boolean {
   return site === "same-origin" || site === "none";
 }
 
-export async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+export async function readJson(request: Request, maxBytes = MAX_JSON_BYTES): Promise<Record<string, unknown> | null> {
   const lengthHeader = request.headers.get("content-length");
   if (lengthHeader) {
     const length = Number(lengthHeader);
-    if (!Number.isFinite(length) || length > MAX_JSON_BYTES) return null;
+    if (!Number.isFinite(length) || length > maxBytes) return null;
   }
   try {
     const raw = await request.text();
-    if (raw.length > MAX_JSON_BYTES) return null;
+    if (raw.length > maxBytes) return null;
     const body = JSON.parse(raw) as unknown;
     if (!body || typeof body !== "object" || Array.isArray(body)) return null;
     return body as Record<string, unknown>;
@@ -36,6 +37,8 @@ export async function readJson(request: Request): Promise<Record<string, unknown
     return null;
   }
 }
+
+export { MAX_PROFILE_JSON_BYTES };
 
 export function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return Response.json(data, {

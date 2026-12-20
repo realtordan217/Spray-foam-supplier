@@ -2,7 +2,13 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_FLAT_ROOF_PITCH, DEFAULT_POLE_BARN_PITCH, FULFILLMENT, WARRANTY_SPECS, pitchLabel, type CalculatorId } from "@/lib/calc";
+import { openingsSqFt, type OpeningRow } from "@/lib/openings";
+import { defaultProfile, type ProProfile } from "@/lib/pro-profile";
 import { runCalculator } from "@/lib/validate";
+import { OpeningsEditor } from "./OpeningsEditor";
+import { ProSetup } from "./ProSetup";
+import { QuoteBuilder, type QuoteDraft } from "./QuoteBuilder";
+import { EMPTY_WHOLE_HOUSE, WholeHouseForm, wholeHouseInputs, type PlanFile, type WholeHouseFormState } from "./WholeHouseForm";
 
 type Account = {
   id: string;
@@ -70,6 +76,7 @@ const TABS: { id: CalculatorId; label: string; short: string }[] = [
   { id: "roofing", label: "Roof Takeoff", short: "Roof" },
   { id: "warranty", label: "Warranty Spec", short: "Warranty" },
   { id: "wallsAttic", label: "Walls & Attic", short: "Walls" },
+  { id: "wholeHouse", label: "Whole House / Commercial Bid", short: "House" },
 ];
 
 const EMPTY_CONTACT: ContactMemory = {
@@ -142,6 +149,14 @@ export function CalculatorApp() {
   const [justSignedUp, setJustSignedUp] = useState(false);
   const [proPaused, setProPaused] = useState(false);
   const [proActive, setProActive] = useState(false);
+  const [previewPro, setPreviewPro] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [profile, setProfile] = useState<ProProfile>(defaultProfile());
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const [plans, setPlans] = useState<PlanFile[]>([]);
+  const [wholeHouse, setWholeHouse] = useState<WholeHouseFormState>(EMPTY_WHOLE_HOUSE);
+  const [deductOpenings, setDeductOpenings] = useState(false);
+  const [openings, setOpenings] = useState<OpeningRow[]>([]);
   const [response, setResponse] = useState<CalcResponse | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const contactRef = useRef<HTMLElement | null>(null);
@@ -190,14 +205,17 @@ export function CalculatorApp() {
   const [proMessage, setProMessage] = useState("");
 
   const thicknessPresets = foam === "openCell" ? ["3.5", "5.5", "custom"] : ["1", "1.5", "2", "3", "custom"];
+  const proUnlocked = proActive || previewPro;
 
   useEffect(() => {
     const remembered = loadContact();
     setContact((current) => ({ ...current, jobSiteAddress: remembered.jobSiteAddress, fulfillment: remembered.fulfillment }));
-    void refreshSession();
+    const rememberedPreview = sessionStorage.getItem("sfs-preview-pro") === "1";
+    if (rememberedPreview) setPreviewPro(true);
+    void refreshSession(rememberedPreview);
   }, []);
 
-  async function refreshSession() {
+  async function refreshSession(preview = previewPro) {
     try {
       const res = await fetch("/api/auth/me");
       const data = (await res.json()) as {
@@ -221,10 +239,14 @@ export function CalculatorApp() {
         setPaywalled(Boolean(data.paywalled));
         setProActive(Boolean(data.proActive));
         setProPaused(data.proStatus === "paused");
+        if (data.proActive || preview) {
+          void loadProfile(Boolean(data.proActive) ? false : preview);
+        }
       } else {
         setAccount(null);
         setProPaused(false);
         setProActive(false);
+        setPreviewPro(false);
       }
     } catch {
       setAccount(null);
@@ -232,6 +254,16 @@ export function CalculatorApp() {
       setProActive(false);
     } finally {
       setAuthReady(true);
+    }
+  }
+
+  async function loadProfile(preview: boolean) {
+    try {
+      const res = await fetch("/api/pro/profile", { headers: preview ? { "x-pro-preview": "1" } : undefined });
+      const data = (await res.json()) as { profile?: ProProfile };
+      if (data.profile) setProfile(data.profile);
+    } catch {
+      /* keep defaults */
     }
   }
 
@@ -248,7 +280,13 @@ export function CalculatorApp() {
         wallThicknessIn: split && coverage === "wallsRoof" ? num(wallThickness) : chosen,
         roofThicknessIn: split && coverage === "wallsRoof" ? num(roofThickness) : chosen,
         wastePct: num(wastePct),
+        deductOpenings: proUnlocked && deductOpenings,
+        openings: proUnlocked && deductOpenings ? openings : [],
+        openingSqFt: proUnlocked && deductOpenings ? openingsSqFt(openings) : 0,
       };
+    }
+    if (tab === "wholeHouse") {
+      return wholeHouseInputs(wholeHouse);
     }
     if (tab === "roofing") {
       return {
@@ -287,12 +325,14 @@ export function CalculatorApp() {
     split, wallThickness, roofThickness, wastePct, roofSqFt, roofPitch, density, roofThicknessIn, coating,
     coatingMils, primerNeeded, primer, warranty, warrantySqFt, warrantyPitch, warrantyCoating, warrantyDensity,
     warrantyPrimer, warrantyPrimerKind, warrantyWaste, wallSqFt, atticSqFt, atticFoam, atticThickness, atticWaste,
+    proUnlocked, deductOpenings, openings, wholeHouse,
   ]);
 
   const preview = useMemo(() => {
-    const calculated = runCalculator(tab, inputs);
+    if (tab === "wholeHouse" && !proUnlocked) return null;
+    const calculated = runCalculator(tab, inputs, profile);
     return "error" in calculated ? null : calculated.result;
-  }, [tab, inputs]);
+  }, [tab, inputs, profile, proUnlocked]);
   function scrollTo(node: HTMLElement | null) {
     node?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -302,6 +342,7 @@ export function CalculatorApp() {
     setResponse(null);
     setError("");
     setPaywalled(false);
+    window.setTimeout(() => scrollTo(measureRef.current), 40);
   }
 
   async function submitAuth(event: FormEvent) {
@@ -346,6 +387,11 @@ export function CalculatorApp() {
     setPaymentReady(false);
     setProPaused(false);
     setProActive(false);
+    setPreviewPro(false);
+    sessionStorage.removeItem("sfs-preview-pro");
+    setSetupOpen(false);
+    setQuoteOpen(false);
+    setPlans([]);
     setResponse(null);
     setUsageLabel("5 of 5 Free Uses Left");
   }
@@ -358,7 +404,7 @@ export function CalculatorApp() {
   }
 
   function localResult(jobAddress: string, warning?: string): CalcResponse | null {
-    const calculated = runCalculator(tab, inputs);
+    const calculated = runCalculator(tab, inputs, profile);
     if ("error" in calculated) return null;
     return {
       ok: true,
@@ -374,7 +420,12 @@ export function CalculatorApp() {
     event?.preventDefault();
     setError("");
 
-    const calculated = runCalculator(tab, inputs);
+    if (tab === "wholeHouse" && !proUnlocked) {
+      setShowcaseOpen(true);
+      setError("Whole House & Commercial Bid is included with Pro.");
+      return;
+    }
+    const calculated = runCalculator(tab, inputs, profile);
     if ("error" in calculated) {
       setError(calculated.error);
       scrollTo(measureRef.current);
@@ -400,7 +451,10 @@ export function CalculatorApp() {
     try {
       const res = await fetch("/api/calculate", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(previewPro ? { "x-pro-preview": "1" } : {}),
+        },
         body: JSON.stringify({
           requestId: crypto.randomUUID(),
           calculator: tab,
@@ -408,10 +462,16 @@ export function CalculatorApp() {
           ...contact,
           jobSiteAddress: contact.jobSiteAddress,
           website,
+          previewPro,
         }),
       });
       const data = (await res.json()) as CalcResponse;
       if (res.status === 402 || data.paywalled) {
+        if (tab === "wholeHouse" && !proActive) {
+          setShowcaseOpen(true);
+          setError(data.error || "Whole House & Commercial Bid is included with Pro.");
+          return;
+        }
         setPaywalled(true);
         setUsageLabel("0 of 5 Free Uses Left");
         setProOpen(true);
@@ -495,10 +555,34 @@ export function CalculatorApp() {
           <p>TheSprayFoamSupplier.com · Authorized UltraTite® Distributor · Contractor Calculator</p>
         </div>
         <div className="account-bar">
-          <span className="free-badge">FREE VERSION</span>
+          <span className="free-badge">{proActive ? "PRO VERSION" : previewPro ? "PREVIEW PRO MODE" : "FREE VERSION"}</span>
           <div className="pro-actions">
             <button className="subscribe" type="button" onClick={() => setProOpen(true)}>Subscribe to Pro ($29/mo)</button>
             <button className="showcase-btn" type="button" onClick={() => setShowcaseOpen(true)}>See What You Get in Pro</button>
+            {account ? (
+              <button className="showcase-btn" type="button" onClick={() => {
+                if (!proUnlocked) {
+                  setShowcaseOpen(true);
+                  return;
+                }
+                setSetupOpen(true);
+                void loadProfile(previewPro && !proActive);
+              }}>Pro Setup</button>
+            ) : null}
+            {account && !proActive ? (
+              <button
+                className={previewPro ? "subscribe" : "showcase-btn"}
+                type="button"
+                onClick={() => {
+                  const next = !previewPro;
+                  setPreviewPro(next);
+                  sessionStorage.setItem("sfs-preview-pro", next ? "1" : "0");
+                  if (next) void loadProfile(true);
+                }}
+              >
+                {previewPro ? "Preview Pro Mode On" : "Preview Pro Mode"}
+              </button>
+            ) : null}
           </div>
           {account ? <span className="usage">{proActive ? "Pro access active" : usageLabel}</span> : null}
           {account ? <button className="signout" type="button" onClick={() => void signOut()}>Sign Out</button> : null}
@@ -514,7 +598,10 @@ export function CalculatorApp() {
       <section className="hero">
         <h1>Job-site material calculator</h1>
         <p>
-          Enter the job measurements to see the materials needed. No material prices are shown here.
+          Enter the job measurements to see the materials needed.
+          {proUnlocked
+            ? " Pro shows your own retail quote totals. Wholesale material prices stay hidden."
+            : " No material prices are shown here."}
           {account
             ? " Your account details are already saved. Enter the job site address, then tap Calculate Materials to send the takeoff to The Spray Foam Supplier."
             : " Create a free contractor account or sign in before using the calculators."}
@@ -632,6 +719,22 @@ export function CalculatorApp() {
                   </>
                 )}
                 <label className="field"><span>Waste Factor %</span><input inputMode="decimal" value={wastePct} onChange={(e) => setWastePct(e.target.value)} /></label>
+                {coverage !== "roof" ? (
+                  <div className="grid">
+                    <h3>Window & Door Deductions</h3>
+                    {proUnlocked ? (
+                      <>
+                        <div className="choices">
+                          <button type="button" className={!deductOpenings ? "choice active" : "choice"} onClick={() => setDeductOpenings(false)}>No deductions</button>
+                          <button type="button" className={deductOpenings ? "choice active" : "choice"} onClick={() => setDeductOpenings(true)}>Deduct openings</button>
+                        </div>
+                        {deductOpenings ? <OpeningsEditor rows={openings} onChange={setOpenings} /> : null}
+                      </>
+                    ) : (
+                      <p className="note">Pro subtracts overhead doors, walk doors, and windows from wall foam area before board feet and sets. <button className="showcase-link" type="button" onClick={() => setShowcaseOpen(true)}>See What You Get in Pro</button></p>
+                    )}
+                  </div>
+                ) : null}
               </div>
             </>
           ) : null}
@@ -730,14 +833,51 @@ export function CalculatorApp() {
               </div>
             </>
           ) : null}
+
+          {tab === "wholeHouse" ? (
+            proUnlocked ? (
+              <WholeHouseForm
+                state={wholeHouse}
+                onChange={setWholeHouse}
+                plans={plans}
+                onUploadPlan={(file) => {
+                  void (async () => {
+                    const body = new FormData();
+                    body.set("kind", "plan");
+                    body.set("file", file);
+                    const res = await fetch("/api/pro/files", {
+                      method: "POST",
+                      headers: previewPro && !proActive ? { "x-pro-preview": "1" } : undefined,
+                      body,
+                    });
+                    const data = (await res.json()) as { file?: PlanFile; error?: string };
+                    if (data.file) setPlans((current) => [...current, data.file!]);
+                    else setError(data.error || "Could not upload the plan.");
+                  })();
+                }}
+              />
+            ) : (
+              <>
+                <h2>Whole House / Commercial Bid</h2>
+                <p className="lede">Pro unlocks plan uploads, the applicator questionnaire, material sets, and a client-ready retail quote.</p>
+                <button className="primary" type="button" onClick={() => setShowcaseOpen(true)}>See What You Get in Pro</button>
+              </>
+            )
+          ) : null}
         </section>
 
       {shownResult?.result ? (
         <div ref={resultRef}>
-          <ResultCard response={shownResult} />
-          <button className="showcase-banner" type="button" onClick={() => setShowcaseOpen(true)}>
-            See What You Get in Pro
-          </button>
+          <ResultCard response={shownResult} proUnlocked={proUnlocked} profile={profile} />
+          {proUnlocked && shownResult.result ? (
+            <button className="primary" type="button" style={{ marginTop: 10 }} onClick={() => setQuoteOpen(true)}>
+              Build Client Retail Quote
+            </button>
+          ) : (
+            <button className="showcase-banner" type="button" onClick={() => setShowcaseOpen(true)}>
+              See What You Get in Pro
+            </button>
+          )}
         </div>
       ) : null}
 
@@ -797,6 +937,23 @@ export function CalculatorApp() {
             </button>
           ))}
         </nav>
+      ) : null}
+
+      {setupOpen ? (
+        <ProSetup
+          previewPro={previewPro && !proActive}
+          onClose={() => setSetupOpen(false)}
+          onSaved={setProfile}
+        />
+      ) : null}
+
+      {quoteOpen && shownResult?.result ? (
+        <QuoteBuilder
+          profile={profile}
+          previewPro={previewPro && !proActive}
+          draft={quoteDraft(tab, shownResult.result, profile, wholeHouse.wastePct, wholeHouse.excludedNote)}
+          onClose={() => setQuoteOpen(false)}
+        />
       ) : null}
 
       {showcaseOpen ? (
@@ -915,9 +1072,56 @@ function PitchSelect({ value, onChange }: { value: number; onChange: (rise: numb
   );
 }
 
-function ResultCard({ response }: { response: CalcResponse }) {
+function quoteDraft(
+  tab: CalculatorId,
+  result: Record<string, unknown>,
+  profile: ProProfile,
+  wastePct: string,
+  excludedNote: string,
+): QuoteDraft {
+  if (tab === "wholeHouse" && Array.isArray(result.retailLines)) {
+    return {
+      title: "Whole House & Commercial Bid",
+      excludedNote: typeof result.excludedNote === "string" ? result.excludedNote : excludedNote,
+      wastePct: typeof result.wastePct === "number" ? result.wastePct : Number(wastePct) || 7,
+      lines: result.retailLines as QuoteDraft["lines"],
+    };
+  }
+  const boardFeet = Number(result.boardFeet) || 0;
+  const foam = String(result.primaryMaterial || "");
+  const rate = tab === "roofing" || tab === "warranty"
+    ? profile.roofingRate
+    : foam.toLowerCase().includes("open")
+      ? profile.openCellRate
+      : profile.closedCellRate;
+  return {
+    title: tab === "poleBarn" ? "Pole Barn Foam Quote" : tab === "wallsAttic" ? "Walls & Attic Foam Quote" : "Roofing Quote",
+    wastePct: Number(result.wastePct) || 10,
+    lines: [
+      {
+        name: foam || "Installed spray foam",
+        detail: `${boardFeet} bd ft × $${rate.toFixed(2)}`,
+        amount: Math.round(boardFeet * rate * 100) / 100,
+      },
+    ],
+  };
+}
+
+function ResultCard({ response, proUnlocked, profile }: { response: CalcResponse; proUnlocked: boolean; profile: ProProfile }) {
   const result = response.result || {};
   const lines = Array.isArray(result.lines) ? (result.lines as { name: string; quantity: string; detail: string }[]) : [];
+  const warnings = Array.isArray(result.warnings) ? (result.warnings as string[]) : [];
+  const retailLines = Array.isArray(result.retailLines)
+    ? (result.retailLines as { name: string; detail: string; amount: number }[])
+    : proUnlocked && typeof result.boardFeet === "number"
+      ? quoteDraft(
+          (result.calculator as CalculatorId) || "poleBarn",
+          result,
+          profile,
+          "7",
+          "",
+        ).lines
+      : [];
   return (
     <section className="result" id="calc-result">
       <h2>Materials Needed for the Job</h2>
@@ -929,10 +1133,15 @@ function ResultCard({ response }: { response: CalcResponse }) {
       {response.jobAddress ? <p className="fine" style={{ marginTop: 8 }}>Job site: {response.jobAddress}</p> : null}
       <div className="metrics" style={{ marginTop: 12 }}>
         {"wallSqFt" in result ? <Metric label="Wall sq ft" value={String(result.wallSqFt)} /> : null}
-        {"pitchLabel" in result ? <Metric label="Roof pitch" value={String(result.pitchLabel)} /> : null}
+        {"openingSqFt" in result && Number(result.openingSqFt) > 0 ? <Metric label="Openings deducted" value={String(result.openingSqFt)} /> : null}
+        {"wallThicknessIn" in result && result.calculator === "wholeHouse" ? <Metric label="Wall thickness" value={`${result.wallThicknessIn}"`} /> : null}
+        {"retailSubtotal" in result && proUnlocked ? <Metric label="Client retail total" value={`$${Number(result.retailSubtotal).toFixed(2)}`} /> : null}
+        {"pitchLabel" in result && result.calculator !== "wholeHouse" ? <Metric label="Roof pitch" value={String(result.pitchLabel)} /> : null}
+        {result.calculator === "wholeHouse" && result.atticApplication === "roofDeck" ? <Metric label="Roof pitch" value={String(result.pitchLabel)} /> : null}
         {"roofFootprintSqFt" in result ? <Metric label="Roof footprint sq ft" value={String(result.roofFootprintSqFt)} /> : null}
-        {"roofSqFt" in result ? <Metric label={"pitchLabel" in result ? "Roof deck sq ft" : "Roof sq ft"} value={String(result.roofSqFt)} /> : null}
-        {"atticSqFt" in result ? <Metric label="Attic sq ft" value={String(result.atticSqFt)} /> : null}
+        {"roofSqFt" in result && result.calculator !== "wholeHouse" ? <Metric label={"pitchLabel" in result ? "Roof deck sq ft" : "Roof sq ft"} value={String(result.roofSqFt)} /> : null}
+        {result.calculator === "wholeHouse" ? <Metric label={result.atticApplication === "roofDeck" ? "Roof deck sq ft" : "Attic sq ft"} value={String(result.roofSqFt)} /> : null}
+        {"atticSqFt" in result && result.calculator !== "wholeHouse" ? <Metric label="Attic sq ft" value={String(result.atticSqFt)} /> : null}
         {"totalSqFt" in result ? <Metric label="Total sq ft" value={String(result.totalSqFt)} /> : null}
         {"boardFeet" in result ? <Metric label="Board feet with waste" value={String(result.boardFeet)} /> : null}
         {"setsExact" in result ? <Metric label="Exact sets" value={String(result.setsExact)} /> : null}
@@ -945,6 +1154,11 @@ function ResultCard({ response }: { response: CalcResponse }) {
       </div>
       {typeof result.pitchNote === "string" ? <p className="note" style={{ marginTop: 12 }}>{result.pitchNote}</p> : null}
       {typeof result.estimateNote === "string" ? <p className="note" style={{ marginTop: 12 }}>{result.estimateNote}</p> : null}
+      {warnings.map((warning) => <p className="error" key={warning}>{warning}</p>)}
+      {typeof result.excludedNote === "string" ? <p className="note" style={{ marginTop: 12 }}>{result.excludedNote}</p> : null}
+      {typeof result.wastePct === "number" && result.calculator === "wholeHouse" ? (
+        <p className="note" style={{ marginTop: 12 }}>Waste factor line item: {result.wastePct}% applied to board feet, sets, bags, and the retail quote.</p>
+      ) : null}
       <div className="lines">
         {lines.map((line) => (
           <div className="line" key={line.name + line.quantity}>
@@ -955,6 +1169,20 @@ function ResultCard({ response }: { response: CalcResponse }) {
       </div>
       {"coatingPack" in result && result.coatingPack ? <PackLine title="Coating package" pack={result.coatingPack as { gallons: number; drums: number; pails: number }} /> : null}
       {"primerPack" in result && result.primerPack ? <PackLine title="Primer package" pack={result.primerPack as { gallons: number; drums: number; pails: number }} /> : null}
+      {proUnlocked && retailLines.length ? (
+        <div className="lines">
+          <h3>Client-Ready Retail Quote</h3>
+          {retailLines.map((line) => (
+            <div className="line" key={line.name + line.detail}>
+              <strong>{line.name}: ${line.amount.toFixed(2)}</strong>
+              <span>{line.detail}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {proUnlocked ? (
+        <p className="fine" style={{ marginTop: 12 }}>Request Wholesale Material Quote from The Spray Foam Supplier with Calculate Materials. Wholesale dollar prices are never shown.</p>
+      ) : null}
     </section>
   );
 }

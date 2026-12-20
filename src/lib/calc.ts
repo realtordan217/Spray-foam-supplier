@@ -33,13 +33,14 @@ export const DEFAULT_POLE_BARN_PITCH = 4;
 export const DEFAULT_FLAT_ROOF_PITCH = 0;
 export const POLE_BARN_ROOF_OVERHANG_FT = 2;
 export type WarrantyYears = "10" | "15" | "20";
-export type CalculatorId = "poleBarn" | "roofing" | "warranty" | "wallsAttic";
+export type CalculatorId = "poleBarn" | "roofing" | "warranty" | "wallsAttic" | "wholeHouse";
 
 export const CALCULATOR_NAMES: Record<CalculatorId, string> = {
   poleBarn: "Pole Barn Foam Calculator",
   roofing: "SPF Roofing & Coating Takeoff",
   warranty: "Roof Warranty-Spec Builder",
   wallsAttic: "Wall & Attic Foam Yield Estimator",
+  wholeHouse: "Whole House & Commercial Bid",
 };
 
 export const WARRANTY_SPECS: Record<
@@ -178,11 +179,14 @@ export type PoleBarnInput = {
   wallThicknessIn: number;
   roofThicknessIn: number;
   wastePct: number;
+  openingSqFt?: number;
 };
 
 export type PoleBarnResult = {
   calculator: "poleBarn";
   wallSqFt: number;
+  grossWallSqFt: number;
+  openingSqFt: number;
   roofSqFt: number;
   roofFootprintSqFt: number;
   pitchRise: number;
@@ -206,7 +210,9 @@ export type PoleBarnResult = {
 };
 
 export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
-  const wallSqFt = (2 * input.lengthFt + 2 * input.widthFt) * input.wallHeightFt;
+  const grossWallSqFt = (2 * input.lengthFt + 2 * input.widthFt) * input.wallHeightFt;
+  const openingSqFt = Math.max(0, input.openingSqFt ?? 0);
+  const wallSqFt = Math.max(0, grossWallSqFt - (input.coverage === "roof" ? 0 : openingSqFt));
   const roofFootprintSqFt = (input.widthFt + POLE_BARN_ROOF_OVERHANG_FT) * input.lengthFt;
   const pitchFactor = pitchSlopeFactor(input.pitch);
   const roofSqFt = roofFootprintSqFt * pitchFactor;
@@ -231,22 +237,28 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
     `Coverage: ${coverageLabel}`,
     useWalls ? `Wall thickness: ${input.wallThicknessIn} in` : null,
     useRoof ? `Roof thickness: ${input.roofThicknessIn} in` : null,
+    useWalls && openingSqFt > 0 ? `Window/door deductions: ${round(openingSqFt, 1)} sq ft` : null,
     `Waste: ${input.wastePct}%`,
   ]
     .filter(Boolean)
     .join(" | ");
   const breakdown = [
     `Wall sq ft: ${round(wallSqFt, 1)}`,
+    openingSqFt > 0 ? `Openings deducted: ${round(openingSqFt, 1)} sq ft` : null,
     `Roof pitch: ${selectedPitch}`,
     `Roof deck sq ft: ${round(roofSqFt, 1)}`,
     `Covered sq ft: ${round(totalSqFt, 1)}`,
     `Board feet with waste: ${round(totalBoardFeet, 1)}`,
     `Sets: ${sets.exact} exact, ${sets.whole} whole`,
-  ].join("; ");
+  ]
+    .filter(Boolean)
+    .join("; ");
 
   return {
     calculator: "poleBarn",
     wallSqFt: round(wallSqFt, 1),
+    grossWallSqFt: round(grossWallSqFt, 1),
+    openingSqFt: round(useWalls ? openingSqFt : 0, 1),
     roofSqFt: round(roofSqFt, 1),
     roofFootprintSqFt: round(roofFootprintSqFt, 1),
     pitchRise: input.pitch,
@@ -553,4 +565,4 @@ export function calculateWallsAttic(input: WallsAtticInput): WallsAtticResult {
   };
 }
 
-export type CalcResult = PoleBarnResult | RoofingResult | WallsAtticResult;
+export type CalcResult = PoleBarnResult | RoofingResult | WallsAtticResult | import("./whole-house").WholeHouseResult;

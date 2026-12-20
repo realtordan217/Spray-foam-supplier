@@ -14,7 +14,10 @@ import { effectiveProStatus, extendPaidThrough, hasProAccess } from "../src/lib/
 import { clientIp } from "../src/lib/http.ts";
 import { normalizePhone } from "../src/lib/normalize.ts";
 import { cleanText } from "../src/lib/normalize.ts";
-import { parseContact, parseJobSite } from "../src/lib/validate.ts";
+import { parseContact, parseJobSite, runCalculator } from "../src/lib/validate.ts";
+import { calculateWholeHouse, defaultWholeHouseInput, wallThicknessFor } from "../src/lib/whole-house.ts";
+import { defaultProfile } from "../src/lib/pro-profile.ts";
+import { openingsSqFt } from "../src/lib/openings.ts";
 
 test("pole barn geometry matches the worksheet", () => {
   const result = calculatePoleBarn({
@@ -238,6 +241,84 @@ test("rate limit uses the proxy hop instead of a visitor-supplied forwarded IP",
     headers: { "x-real-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1, 203.0.113.9" },
   });
   assert.equal(clientIp(request), "203.0.113.9");
+});
+
+test("pole barn deductions subtract opening area before board feet", () => {
+  const openings = openingsSqFt([
+    { kind: "overhead12", widthFt: 12, heightFt: 12, qty: 1 },
+    { kind: "walkDoor", widthFt: 3, heightFt: 7, qty: 1 },
+  ]);
+  assert.equal(openings, 165);
+  const result = calculatePoleBarn({
+    lengthFt: 40,
+    widthFt: 30,
+    wallHeightFt: 12,
+    pitch: 4,
+    coverage: "walls",
+    foam: "closedCell",
+    wallThicknessIn: 2,
+    roofThicknessIn: 2,
+    wastePct: 0,
+    openingSqFt: openings,
+  });
+  assert.equal(result.grossWallSqFt, 1680);
+  assert.equal(result.wallSqFt, 1515);
+  assert.equal(result.boardFeet, 3030);
+});
+
+test("whole house maps UltraTite wall R-values and warns on cavity overflow", () => {
+  assert.equal(wallThicknessFor("closedCell", "21"), 3);
+  assert.equal(wallThicknessFor("openCell", "28"), 7.25);
+  const input = {
+    ...defaultWholeHouseInput(),
+    lengthFt: 40,
+    widthFt: 30,
+    wallHeightFt: 9,
+    foam: "closedCell" as const,
+    framing: "2x4" as const,
+    wallRValue: "28" as const,
+    atticProduct: "cellulose" as const,
+    atticRValue: "49",
+    wastePct: 7,
+  };
+  const result = calculateWholeHouse(input, defaultProfile());
+  assert.equal(result.wallThicknessIn, 4.25);
+  assert.match(result.warnings.join(" "), /2×4/);
+  assert.equal(result.wallSqFt, 1260);
+  assert.ok(result.boardFeet > 0);
+  assert.ok(result.retailSubtotal > 0);
+  assert.match(result.excludedNote, /Front porch/);
+});
+
+test("whole house cellulose attic uses the Chicago bag chart with waste", () => {
+  const result = calculateWholeHouse(
+    {
+      ...defaultWholeHouseInput(),
+      lengthFt: 40,
+      widthFt: 25,
+      wallHeightFt: 8,
+      atticSqFt: 1000,
+      atticApplication: "flat",
+      atticProduct: "cellulose",
+      atticRValue: "49",
+      wastePct: 0,
+    },
+    defaultProfile(),
+  );
+  const cellulose = result.lines.find((line) => line.name.includes("Cellulose"));
+  assert.equal(cellulose?.quantity, "71 bags");
+});
+
+test("runCalculator accepts a whole house takeoff", () => {
+  const calculated = runCalculator("wholeHouse", {
+    ...defaultWholeHouseInput(),
+    lengthFt: 36,
+    widthFt: 28,
+    wallHeightFt: 9,
+    wastePct: 7,
+  });
+  assert.equal("error" in calculated, false);
+  if (!("error" in calculated)) assert.equal(calculated.calculator, "wholeHouse");
 });
 
 test("google form payload uses the verified entry ids and stays mocked in tests", () => {
