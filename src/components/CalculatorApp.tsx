@@ -674,7 +674,7 @@ export function CalculatorApp() {
           {tab === "poleBarn" ? (
             <>
               <h2>Pole Barn Foam Calculator</h2>
-              <p className="lede">Wall sq ft uses the full perimeter. Roof deck adds 2 ft of width for overhangs, then multiplies by the roof pitch slope factor.</p>
+              <p className="lede">Wall sq ft uses the full perimeter. Roof deck uses the enclosed length × width, adjusted for roof pitch.</p>
               <div className="grid">
                 <div className="two">
                   <label className="field"><span>Length (ft)</span><input inputMode="decimal" value={lengthFt} onChange={(e) => setLengthFt(e.target.value)} /></label>
@@ -682,7 +682,7 @@ export function CalculatorApp() {
                 </div>
                 <label className="field"><span>Exterior Wall Height (ft)</span><input inputMode="decimal" value={wallHeightFt} onChange={(e) => setWallHeightFt(e.target.value)} /></label>
                 <PitchSelect value={pitch} onChange={setPitch} />
-                <p className="note">Roof deck sq ft = (width + 2 ft overhangs) × length × {pitchLabel(pitch)} slope factor.</p>
+                <p className="note">Roof deck sq ft = length × width, adjusted for {pitchLabel(pitch)} pitch.</p>
                 <div>
                   <label className="field"><span>Coverage</span></label>
                   <div className="choices">
@@ -750,7 +750,7 @@ export function CalculatorApp() {
           {tab === "roofing" ? (
             <>
               <h2>SPF Roofing & Coating Takeoff</h2>
-              <p className="lede">Enter the horizontal roof footprint. Pitch multiplies that area by the Calculator.net slope factor. Foam sets use 3,200 board feet per set.</p>
+              <p className="lede">Enter the enclosed roof footprint. Pitch adjusts that area for the roof slope. Foam sets use 3,200 board feet per set.</p>
               <div className="grid">
                 <label className="field"><span>Roof footprint (sq ft)</span><input inputMode="decimal" value={roofSqFt} onChange={(e) => setRoofSqFt(e.target.value)} /></label>
                 <PitchSelect value={roofPitch} onChange={setRoofPitch} />

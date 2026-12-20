@@ -31,7 +31,6 @@ export type Coverage = "wallsRoof" | "walls" | "roof";
 export type Pitch = number;
 export const DEFAULT_POLE_BARN_PITCH = 4;
 export const DEFAULT_FLAT_ROOF_PITCH = 0;
-export const POLE_BARN_ROOF_OVERHANG_FT = 2;
 export type WarrantyYears = "10" | "15" | "20";
 export type CalculatorId = "poleBarn" | "roofing" | "warranty" | "wallsAttic" | "wholeHouse";
 
@@ -79,8 +78,7 @@ export function pitchSlopeFactor(rise: number): number {
 }
 
 export function pitchLabel(rise: number): string {
-  const factor = pitchSlopeFactor(rise).toFixed(3);
-  return rise === 0 ? `0/12 Flat — ${factor}×` : `${rise}/12 · ${factor}×`;
+  return rise === 0 ? "0/12 (Flat)" : `${rise}/12`;
 }
 
 export function isRoofPitch(value: unknown): value is Pitch {
@@ -213,7 +211,7 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
   const grossWallSqFt = (2 * input.lengthFt + 2 * input.widthFt) * input.wallHeightFt;
   const openingSqFt = Math.max(0, input.openingSqFt ?? 0);
   const wallSqFt = Math.max(0, grossWallSqFt - (input.coverage === "roof" ? 0 : openingSqFt));
-  const roofFootprintSqFt = (input.widthFt + POLE_BARN_ROOF_OVERHANG_FT) * input.lengthFt;
+  const roofFootprintSqFt = input.lengthFt * input.widthFt;
   const pitchFactor = pitchSlopeFactor(input.pitch);
   const roofSqFt = roofFootprintSqFt * pitchFactor;
   const useWalls = input.coverage !== "roof";
@@ -230,7 +228,7 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
   const coverageLabel =
     input.coverage === "wallsRoof" ? "Walls & Roof Deck" : input.coverage === "walls" ? "Walls Only" : "Roof Deck Only";
   const selectedPitch = pitchLabel(input.pitch);
-  const pitchNote = `Roof deck area = horizontal footprint × ${pitchFactor.toFixed(3)} slope factor for ${input.pitch}/12 pitch.`;
+  const pitchNote = `Roof deck area is adjusted for ${pitchLabel(input.pitch)} pitch.`;
   const specs = [
     `${input.lengthFt} ft L x ${input.widthFt} ft W x ${input.wallHeightFt} ft walls`,
     `Pitch: ${selectedPitch}`,
@@ -449,7 +447,7 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
     pitchRise: input.pitch,
     pitchFactor,
     pitchLabel: selectedPitch,
-    pitchNote: `Roof deck area = horizontal footprint × ${pitchFactor.toFixed(3)} slope factor for ${input.pitch}/12 pitch.`,
+    pitchNote: `Roof deck area is adjusted for ${pitchLabel(input.pitch)} pitch.`,
     density: input.density,
     thicknessIn: input.thicknessIn,
     coating: input.coating,

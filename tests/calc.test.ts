@@ -33,12 +33,12 @@ test("pole barn geometry matches the worksheet", () => {
     wastePct: 10,
   });
   assert.equal(result.wallSqFt, 1680);
-  assert.equal(result.roofFootprintSqFt, 1280);
+  assert.equal(result.roofFootprintSqFt, 1200);
   assert.equal(result.pitchFactor, 1.054);
-  assert.equal(result.roofSqFt, 1349.1);
-  assert.equal(result.totalSqFt, 3029.1);
-  assert.equal(result.boardFeet, 11662.1);
-  assert.equal(result.setsExact, 0.69);
+  assert.equal(result.roofSqFt, 1264.8);
+  assert.equal(result.totalSqFt, 2944.8);
+  assert.equal(result.boardFeet, 11337.5);
+  assert.equal(result.setsExact, 0.67);
   assert.equal(result.setsWhole, 1);
   assert.equal(result.rValueWall, 12.95);
   assert.equal(result.primaryMaterial, "Open Cell Spray Foam (0.5 lb)");
@@ -57,8 +57,9 @@ test("split closed-cell thickness uses separate wall and roof inches", () => {
     wastePct: 10,
   });
   assert.equal(result.pitchFactor, 1.118);
-  assert.equal(result.roofSqFt, 1431);
-  assert.equal(result.boardFeet, 8418.4);
+  assert.equal(result.roofFootprintSqFt, 1200);
+  assert.equal(result.roofSqFt, 1341.6);
+  assert.equal(result.boardFeet, 8123.3);
   assert.equal(result.setsWhole, 2);
   assert.equal(result.rValueWall, 14.5);
   assert.equal(result.rValueRoof, 21.75);
@@ -96,9 +97,11 @@ test("pole barn roof pitch multipliers match Calculator.net slope factors", () =
     roofThicknessIn: 2,
     wastePct: 0,
   });
-  assert.equal(flat.roofSqFt, 1280);
-  assert.equal(steep.roofSqFt, 1809.9);
-  assert.equal(steep.pitchLabel, "12/12 · 1.414×");
+  assert.equal(flat.roofFootprintSqFt, 1200);
+  assert.equal(flat.roofSqFt, 1200);
+  assert.equal(steep.roofSqFt, 1696.8);
+  assert.equal(steep.pitchLabel, "12/12");
+  assert.equal(flat.pitchLabel, "0/12 (Flat)");
 });
 
 test("roofing takeoff packages silicone and primer", () => {
