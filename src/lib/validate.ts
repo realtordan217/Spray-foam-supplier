@@ -12,9 +12,14 @@ import {
   type FoamKind,
   type PrimerKind,
   type RoofDensity,
+  type RoofSystem,
   type WarrantyYears,
+  warrantyCoatingMils,
 } from "./calc";
 import { cleanText, isEmail, normalizeEmail, normalizePhone, US_STATES } from "./normalize";
+import { openingsSqFt, parseOpenings } from "./openings";
+import { defaultProfile, type ProProfile } from "./pro-profile";
+import { calculateWholeHouse, parseWholeHouseInput } from "./whole-house";
 
 export type ContactInput = {
   fullName: string;
@@ -116,6 +121,7 @@ function foamKind(value: unknown): FoamKind | null {
 export function runCalculator(
   calculator: unknown,
   inputs: unknown,
+  profile: ProProfile = defaultProfile(),
 ): { calculator: CalculatorId; result: CalcResult; inputs: Record<string, unknown> } | { error: string } {
   if (!inputs || typeof inputs !== "object") return { error: "Enter the calculator measurements." };
   const raw = inputs as Record<string, unknown>;
@@ -144,6 +150,8 @@ export function runCalculator(
     if (coverage !== "walls" && !inRange(roofThicknessIn, 0.25, 12)) {
       return { error: "Enter a roof foam thickness between 0.25 and 12 inches." };
     }
+    const openings = parseOpenings(raw.openings);
+    const openingSqFt = raw.deductOpenings === true || raw.deductOpenings === "yes" ? openingsSqFt(openings) : Math.max(0, num(raw.openingSqFt) ?? 0);
     const parsed = {
       lengthFt,
       widthFt,
@@ -154,6 +162,9 @@ export function runCalculator(
       wallThicknessIn: wallThicknessIn ?? 0,
       roofThicknessIn: roofThicknessIn ?? 0,
       wastePct: waste,
+      openingSqFt,
+      openings,
+      deductOpenings: openingSqFt > 0,
     };
     return { calculator: "poleBarn", result: calculatePoleBarn(parsed), inputs: parsed };
   }
@@ -170,11 +181,16 @@ export function runCalculator(
 
     if (calculator === "warranty") {
       const warranty: WarrantyYears | null =
-        raw.warranty === "10" || raw.warranty === "15" || raw.warranty === "20" ? raw.warranty : null;
-      const coating: "silicone" | "acrylic" | null =
-        raw.coating === "acrylic" || raw.coating === "silicone" ? raw.coating : null;
-      if (!warranty || !coating) return { error: "Choose a warranty term and silicone or acrylic coating." };
-      const parsed = { warranty, roofSqFt, pitch, coating, density, primerNeeded, primer, wastePct: waste };
+        raw.warranty === "5" || raw.warranty === "10" || raw.warranty === "15" || raw.warranty === "20" ? raw.warranty : null;
+      const coating: CoatingKind | null =
+        raw.coating === "acrylic" || raw.coating === "silicone" || raw.coating === "polyurea" ? raw.coating : null;
+      const roofSystem: RoofSystem =
+        raw.roofSystem === "singlePly" || raw.roofSystem === "bur" || raw.roofSystem === "metal" ? raw.roofSystem : "spf";
+      if (!warranty || !coating) return { error: "Choose a warranty term and coating." };
+      if (warrantyCoatingMils(roofSystem, warranty, coating) == null) {
+        return { error: "That warranty term is not listed for this roof system." };
+      }
+      const parsed = { warranty, roofSystem, roofSqFt, pitch, coating, density, primerNeeded, primer, wastePct: waste };
       return { calculator: "warranty" as const, result: calculateWarranty(parsed), inputs: parsed };
     }
 
@@ -211,6 +227,16 @@ export function runCalculator(
     if (!inRange(thicknessIn, 0.25, 12)) return { error: "Enter foam thickness between 0.25 and 12 inches." };
     const parsed = { wallSqFt, atticSqFt, foam, thicknessIn, wastePct: waste };
     return { calculator: "wallsAttic", result: calculateWallsAttic(parsed), inputs: parsed };
+  }
+
+  if (calculator === "wholeHouse") {
+    const parsed = parseWholeHouseInput(raw);
+    if (!parsed.input) return { error: parsed.error || "Enter the whole-house takeoff." };
+    return {
+      calculator: "wholeHouse",
+      result: calculateWholeHouse(parsed.input, profile),
+      inputs: parsed.input as unknown as Record<string, unknown>,
+    };
   }
 
   return { error: "Choose a calculator." };

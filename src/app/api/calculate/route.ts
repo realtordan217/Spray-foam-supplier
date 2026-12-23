@@ -6,6 +6,8 @@ import { sql, withTransaction } from "@/lib/db";
 import { buildFormBody, submitGoogleForm, type FormLead } from "@/lib/google-form";
 import { clientIp, json, readJson, sameOriginOk } from "@/lib/http";
 import { hasProAccess } from "@/lib/pro";
+import { canUseProFeatures } from "@/lib/pro-access";
+import { loadProfile } from "@/lib/pro-store";
 import { usageLabel } from "@/lib/usage";
 import { parseJobSite, runCalculator } from "@/lib/validate";
 import type { ContactInput } from "@/lib/validate";
@@ -98,7 +100,29 @@ export async function POST(request: Request) {
   if (!job.jobAddress || !job.fulfillment) return json({ error: job.error }, 400);
   const contact = contactFromAccount(user, job.jobAddress, job.fulfillment);
 
-  const calculated = runCalculator(body.calculator, body.inputs);
+  if (body.calculator === "wholeHouse" && !canUseProFeatures(user, request, body)) {
+    return json({ error: "Whole House & Commercial Bid is included with Pro.", paywalled: true }, 402);
+  }
+  const inputs =
+    body.inputs && typeof body.inputs === "object" && !Array.isArray(body.inputs)
+      ? { ...(body.inputs as Record<string, unknown>) }
+      : body.inputs;
+  if (
+    body.calculator === "poleBarn" &&
+    inputs &&
+    typeof inputs === "object" &&
+    !canUseProFeatures(user, request, body)
+  ) {
+    (inputs as Record<string, unknown>).deductOpenings = false;
+    (inputs as Record<string, unknown>).openings = [];
+    (inputs as Record<string, unknown>).openingSqFt = 0;
+  }
+  const profile = await loadProfile(user.id, {
+    companyName: user.company_name,
+    phone: user.phone,
+    email: user.email,
+  });
+  const calculated = runCalculator(body.calculator, inputs, profile);
   if ("error" in calculated) return json({ error: calculated.error }, 400);
 
   const confirmation =
@@ -236,8 +260,8 @@ export async function POST(request: Request) {
   return json({
     ok: true,
     useNumber,
-    remaining: FREE_LIMIT - useNumber,
-    label: usageLabel(useNumber),
+    remaining: hasProAccess(user) ? null : FREE_LIMIT - useNumber,
+    label: hasProAccess(user) ? "Pro access active" : usageLabel(useNumber),
     result: calculated.result,
     jobAddress: contact.jobAddress,
     confirmation:

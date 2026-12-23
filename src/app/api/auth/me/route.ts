@@ -2,6 +2,7 @@ import { publicContractor, readSessionUser } from "@/lib/auth";
 import { FREE_LIMIT } from "@/lib/calc";
 import { json } from "@/lib/http";
 import { effectiveProStatus, hasProAccess } from "@/lib/pro";
+import { canPreviewPro } from "@/lib/pro-access";
 import { usageCountForUser, usageLabel } from "@/lib/usage";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ export async function GET(request: Request) {
     paywalled,
     proActive,
     proStatus,
+    canPreviewPro: canPreviewPro(user),
     label: proActive
       ? "Pro access active"
       : paywalled

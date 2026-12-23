@@ -1,9 +1,20 @@
 export const FREE_LIMIT = 5;
 
 export const YIELD_BOARD_FEET = {
-  openCell: 17000,
+  openCell: 15000,
+  closedCell: 4000,
+  roofing: 3000,
+} as const;
+
+export const RATED_YIELD_BOARD_FEET = {
+  openCell: 16000,
   closedCell: 4500,
-  roofing: 3200,
+} as const;
+
+export const COATING_SOLIDS = {
+  silicone: 0.94,
+  acrylic: 0.64,
+  polyurea: 1,
 } as const;
 
 export const R_VALUE_PER_INCH = {
@@ -31,25 +42,71 @@ export type Coverage = "wallsRoof" | "walls" | "roof";
 export type Pitch = number;
 export const DEFAULT_POLE_BARN_PITCH = 4;
 export const DEFAULT_FLAT_ROOF_PITCH = 0;
-export const POLE_BARN_ROOF_OVERHANG_FT = 2;
-export type WarrantyYears = "10" | "15" | "20";
-export type CalculatorId = "poleBarn" | "roofing" | "warranty" | "wallsAttic";
+export type WarrantyYears = "5" | "10" | "15" | "20";
+export type RoofSystem = "spf" | "singlePly" | "bur" | "metal";
+export type CalculatorId = "poleBarn" | "roofing" | "warranty" | "wallsAttic" | "wholeHouse";
 
 export const CALCULATOR_NAMES: Record<CalculatorId, string> = {
   poleBarn: "Pole Barn Foam Calculator",
   roofing: "SPF Roofing & Coating Takeoff",
   warranty: "Roof Warranty-Spec Builder",
   wallsAttic: "Wall & Attic Foam Yield Estimator",
+  wholeHouse: "Whole House & Commercial Bid",
 };
 
-export const WARRANTY_SPECS: Record<
-  WarrantyYears,
-  { foamInches: number; coatingMils: number; label: string }
-> = {
-  "10": { foamInches: 1.5, coatingMils: 20, label: "10-Year" },
-  "15": { foamInches: 1.5, coatingMils: 25, label: "15-Year" },
-  "20": { foamInches: 2.0, coatingMils: 30, label: "20-Year" },
+export const WARRANTY_LABELS: Record<WarrantyYears, string> = {
+  "5": "5-Year",
+  "10": "10-Year",
+  "15": "15-Year",
+  "20": "20-Year",
 };
+
+export const SPF_WARRANTY_SPECS: Record<
+  WarrantyYears,
+  { foamInches: number; silicone: number; polyurea: number; acrylic: number }
+> = {
+  "5": { foamInches: 1, silicone: 20, polyurea: 20, acrylic: 25 },
+  "10": { foamInches: 1, silicone: 20, polyurea: 20, acrylic: 25 },
+  "15": { foamInches: 1.5, silicone: 25, polyurea: 25, acrylic: 30 },
+  "20": { foamInches: 1.5, silicone: 30, polyurea: 30, acrylic: 40 },
+};
+
+export const RESTORATION_WARRANTY_SPECS: Record<
+  Exclude<RoofSystem, "spf">,
+  Partial<Record<WarrantyYears, { silicone: number; polyurea: number; acrylic: number }>>
+> = {
+  singlePly: {
+    "5": { silicone: 21, polyurea: 21, acrylic: 28 },
+    "10": { silicone: 28, polyurea: 28, acrylic: 32 },
+    "15": { silicone: 35, polyurea: 35, acrylic: 40 },
+    "20": { silicone: 42, polyurea: 42, acrylic: 48 },
+  },
+  bur: {
+    "5": { silicone: 21, polyurea: 21, acrylic: 28 },
+    "10": { silicone: 28, polyurea: 28, acrylic: 32 },
+    "15": { silicone: 35, polyurea: 35, acrylic: 40 },
+    "20": { silicone: 42, polyurea: 42, acrylic: 48 },
+  },
+  metal: {
+    "10": { silicone: 21, polyurea: 21, acrylic: 24 },
+    "15": { silicone: 28, polyurea: 28, acrylic: 28 },
+    "20": { silicone: 35, polyurea: 35, acrylic: 36 },
+  },
+};
+
+export function warrantyYearsFor(system: RoofSystem): WarrantyYears[] {
+  return system === "metal" ? ["10", "15", "20"] : ["5", "10", "15", "20"];
+}
+
+export function warrantyCoatingMils(system: RoofSystem, years: WarrantyYears, coating: CoatingKind): number | null {
+  if (system === "spf") return SPF_WARRANTY_SPECS[years][coating];
+  const row = RESTORATION_WARRANTY_SPECS[system][years];
+  return row ? row[coating] : null;
+}
+
+export function warrantyFoamInches(system: RoofSystem, years: WarrantyYears): number {
+  return system === "spf" ? SPF_WARRANTY_SPECS[years].foamInches : 0;
+}
 
 export type PackageBreakdown = {
   gallons: number;
@@ -78,8 +135,7 @@ export function pitchSlopeFactor(rise: number): number {
 }
 
 export function pitchLabel(rise: number): string {
-  const factor = pitchSlopeFactor(rise).toFixed(3);
-  return rise === 0 ? `0/12 Flat — ${factor}×` : `${rise}/12 · ${factor}×`;
+  return rise === 0 ? "0/12 (Flat)" : `${rise}/12`;
 }
 
 export function isRoofPitch(value: unknown): value is Pitch {
@@ -115,6 +171,10 @@ export function packageGallons(gallons: number): PackageBreakdown {
   };
 }
 
+export function theoreticalGallonsPerSquare(kind: CoatingKind, mils: number): number {
+  return (mils * 100) / (1604 * COATING_SOLIDS[kind]);
+}
+
 export function coatingGallons(
   sqFt: number,
   kind: CoatingKind,
@@ -122,9 +182,7 @@ export function coatingGallons(
   wastePct: number,
 ): number {
   const squares = sqFt / 100;
-  const basePer20 =
-    kind === "acrylic" ? 3.0 : 1.5;
-  return squares * basePer20 * (mils / 20) * wasteMultiplier(wastePct);
+  return squares * theoreticalGallonsPerSquare(kind, mils) * wasteMultiplier(wastePct);
 }
 
 export function primerGallons(sqFt: number, wastePct: number): number {
@@ -133,7 +191,7 @@ export function primerGallons(sqFt: number, wastePct: number): number {
 
 export function coatingLabel(kind: CoatingKind): string {
   if (kind === "silicone") return "GreenSil 100 Silicone";
-  if (kind === "acrylic") return "GreenCoat Acrylic";
+  if (kind === "acrylic") return "GreenCoat HB-BB Acrylic";
   return "GreenTuff Polyurea";
 }
 
@@ -147,8 +205,8 @@ export function coatingFormName(kind: CoatingKind, pack: "drum" | "pail"): strin
   }
   if (kind === "acrylic") {
     return pack === "drum"
-      ? "GreenCoat Acrylic Coating (55 gal drum)"
-      : "GreenCoat Acrylic Coating (5 gal pail)";
+      ? "GreenCoat HB-BB Acrylic Coating (55 gal drum)"
+      : "GreenCoat HB-BB Acrylic Coating (5 gal pail)";
   }
   return null;
 }
@@ -178,11 +236,14 @@ export type PoleBarnInput = {
   wallThicknessIn: number;
   roofThicknessIn: number;
   wastePct: number;
+  openingSqFt?: number;
 };
 
 export type PoleBarnResult = {
   calculator: "poleBarn";
   wallSqFt: number;
+  grossWallSqFt: number;
+  openingSqFt: number;
   roofSqFt: number;
   roofFootprintSqFt: number;
   pitchRise: number;
@@ -206,8 +267,10 @@ export type PoleBarnResult = {
 };
 
 export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
-  const wallSqFt = (2 * input.lengthFt + 2 * input.widthFt) * input.wallHeightFt;
-  const roofFootprintSqFt = (input.widthFt + POLE_BARN_ROOF_OVERHANG_FT) * input.lengthFt;
+  const grossWallSqFt = (2 * input.lengthFt + 2 * input.widthFt) * input.wallHeightFt;
+  const openingSqFt = Math.max(0, input.openingSqFt ?? 0);
+  const wallSqFt = Math.max(0, grossWallSqFt - (input.coverage === "roof" ? 0 : openingSqFt));
+  const roofFootprintSqFt = input.lengthFt * input.widthFt;
   const pitchFactor = pitchSlopeFactor(input.pitch);
   const roofSqFt = roofFootprintSqFt * pitchFactor;
   const useWalls = input.coverage !== "roof";
@@ -224,29 +287,35 @@ export function calculatePoleBarn(input: PoleBarnInput): PoleBarnResult {
   const coverageLabel =
     input.coverage === "wallsRoof" ? "Walls & Roof Deck" : input.coverage === "walls" ? "Walls Only" : "Roof Deck Only";
   const selectedPitch = pitchLabel(input.pitch);
-  const pitchNote = `Roof deck area = horizontal footprint × ${pitchFactor.toFixed(3)} slope factor for ${input.pitch}/12 pitch.`;
+  const pitchNote = `Roof deck area is adjusted for ${pitchLabel(input.pitch)} pitch.`;
   const specs = [
     `${input.lengthFt} ft L x ${input.widthFt} ft W x ${input.wallHeightFt} ft walls`,
     `Pitch: ${selectedPitch}`,
     `Coverage: ${coverageLabel}`,
     useWalls ? `Wall thickness: ${input.wallThicknessIn} in` : null,
     useRoof ? `Roof thickness: ${input.roofThicknessIn} in` : null,
+    useWalls && openingSqFt > 0 ? `Window/door deductions: ${round(openingSqFt, 1)} sq ft` : null,
     `Waste: ${input.wastePct}%`,
   ]
     .filter(Boolean)
     .join(" | ");
   const breakdown = [
     `Wall sq ft: ${round(wallSqFt, 1)}`,
+    openingSqFt > 0 ? `Openings deducted: ${round(openingSqFt, 1)} sq ft` : null,
     `Roof pitch: ${selectedPitch}`,
     `Roof deck sq ft: ${round(roofSqFt, 1)}`,
     `Covered sq ft: ${round(totalSqFt, 1)}`,
     `Board feet with waste: ${round(totalBoardFeet, 1)}`,
     `Sets: ${sets.exact} exact, ${sets.whole} whole`,
-  ].join("; ");
+  ]
+    .filter(Boolean)
+    .join("; ");
 
   return {
     calculator: "poleBarn",
     wallSqFt: round(wallSqFt, 1),
+    grossWallSqFt: round(grossWallSqFt, 1),
+    openingSqFt: round(useWalls ? openingSqFt : 0, 1),
     roofSqFt: round(roofSqFt, 1),
     roofFootprintSqFt: round(roofFootprintSqFt, 1),
     pitchRise: input.pitch,
@@ -315,6 +384,7 @@ export type RoofingResult = {
   breakdown: string;
   warrantyLabel: string | null;
   estimateNote: string;
+  warrantyNotes?: string[];
 };
 
 function roofingPrimary(density: RoofDensity): string {
@@ -428,7 +498,7 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
     .join(" | ");
   const breakdown = lines.map((line) => `${line.name}: ${line.quantity} (${line.detail})`).join("; ");
   const estimateNote =
-    "Coating and primer gallons are planning estimates: about 1.5 gal per 100 sq ft per 20 mils of silicone, about 3.0 gal per 100 sq ft for a two-coat acrylic system at 20 mils, about 1.5 gal per 100 sq ft per 20 mils of polyurea, and about 0.5 gal per 100 sq ft for primer. Waste is included. Drum and pail counts are rounded up so the job has enough material.";
+    "Coating gallons start from UltraTite theoretical coverage: dry mils × 100 / (1604 × solids by volume). GreenSil 100 is 94% solids, GreenTuff is 100%, and GreenCoat HB-BB is 64%. The waste factor adds material for texture, overspray, container residue, and applicator technique, especially over SPF. Primer gallons, when selected, remain a planning estimate of about 0.5 gal per 100 sq ft. Drum and pail counts are rounded up so the job has enough material.";
 
   return {
     calculator: warrantyLabel ? "warranty" : "roofing",
@@ -437,7 +507,7 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
     pitchRise: input.pitch,
     pitchFactor,
     pitchLabel: selectedPitch,
-    pitchNote: `Roof deck area = horizontal footprint × ${pitchFactor.toFixed(3)} slope factor for ${input.pitch}/12 pitch.`,
+    pitchNote: `Roof deck area is adjusted for ${pitchLabel(input.pitch)} pitch.`,
     density: input.density,
     thicknessIn: input.thicknessIn,
     coating: input.coating,
@@ -462,31 +532,92 @@ export function calculateRoofing(input: RoofingInput, warrantyLabel: string | nu
 
 export type WarrantyInput = {
   warranty: WarrantyYears;
+  roofSystem: RoofSystem;
   roofSqFt: number;
   pitch: Pitch;
-  coating: "silicone" | "acrylic";
+  coating: CoatingKind;
   density: RoofDensity;
   primerNeeded: boolean;
   primer: PrimerKind;
   wastePct: number;
 };
 
+export function warrantyNotes(system: RoofSystem, coating: CoatingKind): string[] {
+  const notes = ["All systems require an adhesion test. Consult UltraTite for details."];
+  if (coating === "polyurea") {
+    notes.push("GreenTuff Poly: seam and fastener treatment is not required.");
+  } else {
+    notes.push("Seams and penetrations: 16 dm GreenCoat FG in a 4-inch-wide strip. This seam treatment applies to silicone and acrylic only.");
+  }
+  if (system === "spf") {
+    notes.push("SPF primer: see the full specification. Contact a local representative or 832-827-2925.");
+  } else if (system === "singlePly") {
+    notes.push("Single ply primer: GreenPrime SP is optional or TBD based on the adhesion test.");
+  } else if (system === "bur") {
+    notes.push("BUR/Asphaltic: silicone over BUR requires a minimum of 1 gal/square of GreenCoat BB in addition to the required silicone dry mils.");
+  } else {
+    notes.push("Metal: primer is required on rusted areas. See the full specification for more details.");
+  }
+  notes.push("Coating gallons are theoretical coverage plus the waste factor for texture, overspray, and job-site loss.");
+  return notes;
+}
+
 export function calculateWarranty(input: WarrantyInput): RoofingResult {
-  const spec = WARRANTY_SPECS[input.warranty];
-  return calculateRoofing(
+  const mils = warrantyCoatingMils(input.roofSystem, input.warranty, input.coating);
+  if (mils == null) {
+    throw new Error("That warranty term is not listed for this roof system.");
+  }
+  const label = `${WARRANTY_LABELS[input.warranty]} ${input.roofSystem === "spf" ? "SPF" : input.roofSystem === "singlePly" ? "Single Ply" : input.roofSystem === "bur" ? "BUR/Asphaltic" : "Metal"}`;
+  const foamInches = warrantyFoamInches(input.roofSystem, input.warranty);
+  const result = calculateRoofing(
     {
       roofSqFt: input.roofSqFt,
       pitch: input.pitch,
       density: input.density,
-      thicknessIn: spec.foamInches,
+      thicknessIn: foamInches || 1,
       coating: input.coating,
-      coatingMils: spec.coatingMils,
-      primerNeeded: input.primerNeeded,
+      coatingMils: mils,
+      primerNeeded: false,
       primer: input.primer,
       wastePct: input.wastePct,
     },
-    spec.label,
+    label,
   );
+  const notes = warrantyNotes(input.roofSystem, input.coating);
+  if (input.roofSystem !== "spf") {
+    const coatingOnlyLines = result.lines.filter((line) => line.name !== result.primaryMaterial);
+    result.boardFeet = 0;
+    result.setsExact = 0;
+    result.setsWhole = 0;
+    result.thicknessIn = 0;
+    result.primaryMaterial = coatingLabel(input.coating);
+    result.primaryQuantity = `${result.coatingPack.gallons} gal`;
+    result.lines = coatingOnlyLines.length ? coatingOnlyLines : result.lines;
+    result.specs = [
+      `Warranty target: ${label}`,
+      `Roof footprint: ${input.roofSqFt} sq ft`,
+      `Pitch: ${result.pitchLabel}`,
+      `Roof deck: ${result.roofSqFt} sq ft`,
+      `Coating: ${coatingLabel(input.coating)} at ${mils} mils DFT`,
+      `Waste: ${input.wastePct}%`,
+    ].join(" | ");
+    result.breakdown = result.lines.map((line) => `${line.name}: ${line.quantity} (${line.detail})`).join("; ");
+  }
+  if (input.roofSystem === "bur" && input.coating === "silicone") {
+    const squares = result.roofSqFt / 100;
+    const gallons = round(squares * 1 * wasteMultiplier(input.wastePct), 2);
+    const pack = packageGallons(gallons);
+    result.lines.push({
+      name: "GreenCoat BB",
+      quantity: `${pack.gallons} gal`,
+      detail: `Minimum 1 gal/square over BUR for silicone systems, plus ${input.wastePct}% waste (${packageQuantity(pack)})`,
+    });
+    result.extraMaterials = [...result.extraMaterials, { name: "GreenCoat BB", quantity: `${pack.gallons} gal` }];
+    result.breakdown = result.lines.map((line) => `${line.name}: ${line.quantity} (${line.detail})`).join("; ");
+  }
+  result.estimateNote = notes.join(" ");
+  result.warrantyNotes = notes;
+  return result;
 }
 
 export type WallsAtticInput = {
@@ -553,4 +684,4 @@ export function calculateWallsAttic(input: WallsAtticInput): WallsAtticResult {
   };
 }
 
-export type CalcResult = PoleBarnResult | RoofingResult | WallsAtticResult;
+export type CalcResult = PoleBarnResult | RoofingResult | WallsAtticResult | import("./whole-house").WholeHouseResult;
