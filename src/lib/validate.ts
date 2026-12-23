@@ -12,7 +12,9 @@ import {
   type FoamKind,
   type PrimerKind,
   type RoofDensity,
+  type RoofSystem,
   type WarrantyYears,
+  warrantyCoatingMils,
 } from "./calc";
 import { cleanText, isEmail, normalizeEmail, normalizePhone, US_STATES } from "./normalize";
 import { openingsSqFt, parseOpenings } from "./openings";
@@ -179,11 +181,16 @@ export function runCalculator(
 
     if (calculator === "warranty") {
       const warranty: WarrantyYears | null =
-        raw.warranty === "10" || raw.warranty === "15" || raw.warranty === "20" ? raw.warranty : null;
-      const coating: "silicone" | "acrylic" | null =
-        raw.coating === "acrylic" || raw.coating === "silicone" ? raw.coating : null;
-      if (!warranty || !coating) return { error: "Choose a warranty term and silicone or acrylic coating." };
-      const parsed = { warranty, roofSqFt, pitch, coating, density, primerNeeded, primer, wastePct: waste };
+        raw.warranty === "5" || raw.warranty === "10" || raw.warranty === "15" || raw.warranty === "20" ? raw.warranty : null;
+      const coating: CoatingKind | null =
+        raw.coating === "acrylic" || raw.coating === "silicone" || raw.coating === "polyurea" ? raw.coating : null;
+      const roofSystem: RoofSystem =
+        raw.roofSystem === "singlePly" || raw.roofSystem === "bur" || raw.roofSystem === "metal" ? raw.roofSystem : "spf";
+      if (!warranty || !coating) return { error: "Choose a warranty term and coating." };
+      if (warrantyCoatingMils(roofSystem, warranty, coating) == null) {
+        return { error: "That warranty term is not listed for this roof system." };
+      }
+      const parsed = { warranty, roofSystem, roofSqFt, pitch, coating, density, primerNeeded, primer, wastePct: waste };
       return { calculator: "warranty" as const, result: calculateWarranty(parsed), inputs: parsed };
     }
 

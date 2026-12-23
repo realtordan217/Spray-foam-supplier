@@ -38,7 +38,7 @@ test("pole barn geometry matches the worksheet", () => {
   assert.equal(result.roofSqFt, 1264.8);
   assert.equal(result.totalSqFt, 2944.8);
   assert.equal(result.boardFeet, 11337.5);
-  assert.equal(result.setsExact, 0.67);
+  assert.equal(result.setsExact, 0.76);
   assert.equal(result.setsWhole, 1);
   assert.equal(result.rValueWall, 12.95);
   assert.equal(result.primaryMaterial, "Open Cell Spray Foam (0.5 lb)");
@@ -60,7 +60,7 @@ test("split closed-cell thickness uses separate wall and roof inches", () => {
   assert.equal(result.roofFootprintSqFt, 1200);
   assert.equal(result.roofSqFt, 1341.6);
   assert.equal(result.boardFeet, 8123.3);
-  assert.equal(result.setsWhole, 2);
+  assert.equal(result.setsWhole, 3);
   assert.equal(result.rValueWall, 14.5);
   assert.equal(result.rValueRoof, 21.75);
   assert.match(result.pitchLabel, /6\/12/);
@@ -118,9 +118,9 @@ test("roofing takeoff packages silicone and primer", () => {
   });
   assert.equal(result.boardFeet, 3300);
   assert.equal(result.setsWhole, 2);
-  assert.equal(result.coatingPack.gallons, 33);
+  assert.equal(result.coatingPack.gallons, 29.18);
   assert.equal(result.coatingPack.drums, 0);
-  assert.equal(result.coatingPack.pails, 7);
+  assert.equal(result.coatingPack.pails, 6);
   assert.equal(result.primerPack?.gallons, 11);
   assert.equal(result.secondaryMaterial, "GreenSil 100 Silicone (5 gal pail)");
   assert.equal(result.roofSqFt, 2000);
@@ -144,13 +144,14 @@ test("roofing pitch multiplies footprint into deck area and materials", () => {
   assert.equal(result.roofSqFt, 2108);
   assert.equal(result.boardFeet, 3478.2);
   assert.equal(result.setsWhole, 2);
-  assert.equal(result.coatingPack.gallons, 34.78);
+  assert.equal(result.coatingPack.gallons, 30.76);
   assert.equal(result.primerPack?.gallons, 11.59);
 });
 
-test("warranty builder applies the 20-year spec", () => {
+test("warranty builder applies the 20-year SPF spec", () => {
   const result = calculateWarranty({
     warranty: "20",
+    roofSystem: "spf",
     roofSqFt: 2000,
     pitch: 0,
     coating: "silicone",
@@ -159,16 +160,77 @@ test("warranty builder applies the 20-year spec", () => {
     primer: "gp",
     wastePct: 10,
   });
-  assert.equal(result.thicknessIn, 2);
+  assert.equal(result.thicknessIn, 1.5);
   assert.equal(result.coatingMils, 30);
-  assert.equal(result.boardFeet, 4400);
+  assert.equal(result.boardFeet, 3300);
   assert.equal(result.setsWhole, 2);
-  assert.equal(result.coatingPack.gallons, 49.5);
+  assert.equal(result.coatingPack.gallons, 43.77);
+});
+
+test("warranty builder applies 5-year SPF and 20-year acrylic minimums", () => {
+  const five = calculateWarranty({
+    warranty: "5",
+    roofSystem: "spf",
+    roofSqFt: 2000,
+    pitch: 0,
+    coating: "acrylic",
+    density: "2.8",
+    primerNeeded: false,
+    primer: "gp",
+    wastePct: 0,
+  });
+  assert.equal(five.thicknessIn, 1);
+  assert.equal(five.coatingMils, 25);
+  const acrylic = calculateWarranty({
+    warranty: "20",
+    roofSystem: "spf",
+    roofSqFt: 2000,
+    pitch: 0,
+    coating: "acrylic",
+    density: "2.8",
+    primerNeeded: false,
+    primer: "gp",
+    wastePct: 0,
+  });
+  assert.equal(acrylic.coatingMils, 40);
+  assert.equal(acrylic.coatingPack.gallons, 77.93);
+});
+
+test("restoration warranties use coating mils and skip SPF sets", () => {
+  const ply = calculateWarranty({
+    warranty: "10",
+    roofSystem: "singlePly",
+    roofSqFt: 1000,
+    pitch: 0,
+    coating: "silicone",
+    density: "2.8",
+    primerNeeded: false,
+    primer: "gp",
+    wastePct: 0,
+  });
+  assert.equal(ply.coatingMils, 28);
+  assert.equal(ply.boardFeet, 0);
+  assert.equal(ply.setsWhole, 0);
+  assert.equal(ply.coatingPack.gallons, 18.57);
+  const bur = calculateWarranty({
+    warranty: "5",
+    roofSystem: "bur",
+    roofSqFt: 1000,
+    pitch: 0,
+    coating: "silicone",
+    density: "2.8",
+    primerNeeded: false,
+    primer: "gp",
+    wastePct: 0,
+  });
+  assert.equal(bur.lines.some((line) => line.name === "GreenCoat BB" && line.quantity === "10 gal"), true);
+  assert.match(bur.estimateNote, /adhesion test/);
 });
 
 test("warranty pitch increases roof deck area and coating quantity", () => {
   const result = calculateWarranty({
     warranty: "20",
+    roofSystem: "spf",
     roofSqFt: 2000,
     pitch: 6,
     coating: "silicone",
@@ -179,8 +241,8 @@ test("warranty pitch increases roof deck area and coating quantity", () => {
   });
   assert.equal(result.pitchFactor, 1.118);
   assert.equal(result.roofSqFt, 2236);
-  assert.equal(result.boardFeet, 4919.2);
-  assert.equal(result.coatingPack.gallons, 55.34);
+  assert.equal(result.boardFeet, 3689.4);
+  assert.equal(result.coatingPack.gallons, 48.94);
 });
 
 test("wall and attic yield uses the selected foam set size", () => {
@@ -194,7 +256,7 @@ test("wall and attic yield uses the selected foam set size", () => {
   assert.equal(result.totalSqFt, 2000);
   assert.equal(result.boardFeet, 4400);
   assert.equal(result.rValue, 14.5);
-  assert.equal(result.setsWhole, 1);
+  assert.equal(result.setsWhole, 2);
 });
 
 test("package rounding fills drums before pails", () => {
